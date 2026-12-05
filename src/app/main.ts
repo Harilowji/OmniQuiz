@@ -75,8 +75,16 @@ export class OmniQuizApp {
     try {
       const urlParams = new URLSearchParams(window.location.search);
       const hash = window.location.hash || '';
+      const pathMatch = window.location.pathname.match(/^\/exam\/([A-Za-z0-9_-]+)/);
 
-      // 1. Check ?pin=XXXXXX
+      // 1. Check ?room=XXXXXX, /exam/:code, or ?pin=XXXXXX
+      const roomParam = urlParams.get('room') || pathMatch?.[1];
+      if (roomParam) {
+        this.setOfficialExamMode(true);
+        await this.handleJoinOnlineRoom(roomParam.trim(), 'Thí sinh', '');
+        return;
+      }
+
       const pinParam = urlParams.get('pin');
       if (pinParam && /^\d{6}$/.test(pinParam.trim())) {
         console.log('[OmniQuiz] Auto-detected PIN from URL:', pinParam);
@@ -435,6 +443,23 @@ export class OmniQuizApp {
     if (hideFlt2) hideFlt2.style.display = 'none';
 
     document.body.classList.remove('quiz-active');
+    this.setOfficialExamMode(false);
+  }
+
+  public setOfficialExamMode(enabled: boolean): void {
+    if (typeof document === 'undefined') return;
+    document.body.classList.toggle('azota-official-mode', enabled);
+    const bgVideo = document.getElementById('app-bg-video') as HTMLVideoElement | null;
+    if (bgVideo) {
+      if (enabled) {
+        bgVideo.pause();
+        bgVideo.style.display = 'none';
+      } else {
+        bgVideo.style.display = '';
+      }
+    }
+    const mascot = document.getElementById('anime-mascot-container');
+    if (mascot) mascot.style.display = enabled ? 'none' : '';
   }
 
   /**
@@ -571,6 +596,9 @@ export class OmniQuizApp {
     }
 
     document.body.classList.add('quiz-active');
+    if (this.currentMode === 'exam' && (exam.mode === 'official' || exam.examModeStrict)) {
+      this.setOfficialExamMode(true);
+    }
 
     await this.startStudySession(recoveredAttempt);
   }
@@ -891,8 +919,10 @@ export class OmniQuizApp {
     const { analyticsService } = await import('../features/analytics/analytics-service');
     const report = analyticsService.generateReport(this.currentExam, attempt);
 
-    // Trigger celebration confetti if score >= 80%
-    if (report.scorePercentage >= 80) {
+    const isOfficial = typeof document !== 'undefined' && document.body.classList.contains('azota-official-mode');
+
+    // Trigger celebration confetti only in practice/arcade mode
+    if (!isOfficial && report.scorePercentage >= 80) {
       const { default: confetti } = await import('canvas-confetti');
       confetti({
         particleCount: 120,
@@ -901,18 +931,20 @@ export class OmniQuizApp {
       });
     }
 
-    // Award Gamification EXP & Mascot speech
+    // Award Gamification EXP & Mascot speech (suppressed in Official Exam Mode)
     const { bonusExp, leveledUp } = guildCardManager.recordExamCompleted(report.scorePercentage);
-    if (report.scorePercentage >= 80) {
-      animeMascot.speak(`👑 Xuất sắc Senpai ơi! Đạt ${report.scorePercentage}% (+${bonusExp} XP)! Sensei cực kỳ tự hào! 🌸`, 7000, 'proud');
-    } else {
-      animeMascot.speak(`💪 Cố gắng lắm Senpai! Nhận ngay +${bonusExp} XP! Lần sau sẽ đột phá hơn nhé! ✨`, 6000, 'happy');
-    }
+    if (!isOfficial) {
+      if (report.scorePercentage >= 80) {
+        animeMascot.speak(`👑 Xuất sắc Senpai ơi! Đạt ${report.scorePercentage}% (+${bonusExp} XP)! Sensei cực kỳ tự hào! 🌸`, 7000, 'proud');
+      } else {
+        animeMascot.speak(`💪 Cố gắng lắm Senpai! Nhận ngay +${bonusExp} XP! Lần sau sẽ đột phá hơn nhé! ✨`, 6000, 'happy');
+      }
 
-    if (leveledUp) {
-      setTimeout(() => {
-        animeMascot.speak(`🎉 THĂNG CẤP! Chúc mừng Senpai đạt Level ${guildCardManager.getProfile().level}! 🌟`, 6000, 'proud');
-      }, 7500);
+      if (leveledUp) {
+        setTimeout(() => {
+          animeMascot.speak(`🎉 THĂNG CẤP! Chúc mừng Senpai đạt Level ${guildCardManager.getProfile().level}! 🌟`, 6000, 'proud');
+        }, 7500);
+      }
     }
 
     // Boss Raid Arena evaluation

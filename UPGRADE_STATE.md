@@ -14,10 +14,10 @@
 - [x] Phase 1 Gate (`tsc`, `npm test`, `npm run build`, bundle < 500 KB, commit)
 
 ## PHASE 2: Bảo mật Supabase & Lõi phòng thi chuẩn Azota
-- [ ] Viết lại `supabase/schema.sql` (trigger khóa `profiles`, khóa `submissions`, nâng cấp `exams`/`questions`, bảng `exam_sessions`/`proctor_logs`, 5 RPC `SECURITY DEFINER`)
-- [ ] Tích hợp 5 RPC mới vào `src/shared/db/supabase.ts` + auto-save nháp + đồng bộ `deadline_at` Server
-- [ ] Tách Azota Official Exam Mode (tối giản, tắt mascot/`.webm`/boss/confetti) & Khu Tự Luyện; tách 2 tab chia sẻ link trong `share-exam-link.ts`
-- [ ] Phase 2 Gate (unit test trộn đề + giải mã + thang điểm GDPT 2018, `tsc`, `npm test`, `npm run build`, commit)
+- [x] Viết lại `supabase/schema.sql` (trigger khóa `profiles`, khóa `submissions`, nâng cấp `exams`/`questions`, bảng `exam_sessions`/`proctor_logs`, 5 RPC `SECURITY DEFINER`)
+- [x] Tích hợp 5 RPC mới vào `src/shared/db/supabase.ts` + auto-save nháp + đồng bộ `deadline_at` Server
+- [x] Tách Azota Official Exam Mode (tối giản, tắt mascot/`.webm`/boss/confetti) & Khu Tự Luyện; tách 2 tab chia sẻ link trong `share-exam-link.ts`
+- [x] Phase 2 Gate (unit test trộn đề + giải mã + thang điểm GDPT 2018, `tsc`, `npm test`, `npm run build`, commit)
 
 ## PHASE 3: Quản lý lớp học, Giám sát Live bền vững & Chấm bài tự luận Canvas
 - [ ] Bảng `classes` & `class_students` + RLS + CRUD lớp & import `.xlsx`/`.csv` bằng `exceljs` trong `classroom-manager.ts`

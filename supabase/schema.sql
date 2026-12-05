@@ -1,8 +1,7 @@
 -- ============================================================================
--- OmniQuiz PRO - Enterprise Supabase PostgreSQL Architecture (Azota Anime Edition 4.0)
--- Fully compliant with Row Level Security (RLS), Anti-Cheat Answer Key Hiding,
--- 3 Question Types (Multiple Choice ABCD, True/False Group 4-items, Short Answer),
--- Gamified Anime RPG Experience (EXP / Level / Streak / Badges), and Serverless RPC Grading.
+-- OmniQuiz PRO - Enterprise Supabase PostgreSQL Architecture (Azota Pro Edition)
+-- Idempotent Schema: RLS Hardening, Server-Side Shuffle & Session State,
+-- GDPT 2018 Weighted 3-Part Scoring, Proctoring Audit Logs, and 5 Secured RPCs.
 -- ============================================================================
 
 -- 0. ENABLE REQUIRED EXTENSIONS
@@ -10,7 +9,7 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- ============================================================================
--- 1. PROFILES TABLE (Linked with auth.users)
+-- 1. PROFILES TABLE (Linked with auth.users + Sensitive Column Guard)
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS public.profiles (
     id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -29,16 +28,54 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Index profiles for fast username & role queries
 CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles(role);
 CREATE INDEX IF NOT EXISTS idx_profiles_exp ON public.profiles(exp DESC);
 
--- View alias user_profiles for unified client compatibility
 CREATE OR REPLACE VIEW public.user_profiles AS
 SELECT * FROM public.profiles;
 
+CREATE OR REPLACE FUNCTION public.guard_profile_sensitive_columns()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_is_admin BOOLEAN := false;
+BEGIN
+    IF current_setting('app.bypass_profile_guard', true) = 'true' THEN
+        RETURN NEW;
+    END IF;
+
+    IF auth.uid() IS NOT NULL THEN
+        SELECT EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = auth.uid() AND p.role = 'admin'
+        ) INTO v_is_admin;
+    END IF;
+
+    IF v_is_admin THEN
+        RETURN NEW;
+    END IF;
+
+    -- Prevent privilege/RPG tampering by regular users
+    NEW.role := OLD.role;
+    NEW.exp := OLD.exp;
+    NEW.level := OLD.level;
+    NEW.rank_tier := OLD.rank_tier;
+    NEW.total_answered := OLD.total_answered;
+    NEW.total_correct := OLD.total_correct;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_guard_profile_sensitive_columns ON public.profiles;
+CREATE TRIGGER trg_guard_profile_sensitive_columns
+    BEFORE UPDATE ON public.profiles
+    FOR EACH ROW EXECUTE FUNCTION public.guard_profile_sensitive_columns();
+
 -- ============================================================================
--- 2. EXAMS TABLE
+-- 2. EXAMS TABLE (With Azota Scheduling, Password, Result/Answer Modes)
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS public.exams (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -53,9 +90,26 @@ CREATE TABLE IF NOT EXISTS public.exams (
     shuffle_options BOOLEAN NOT NULL DEFAULT true,
     is_public BOOLEAN NOT NULL DEFAULT true,
     total_questions INTEGER NOT NULL DEFAULT 0,
+    class_id UUID,
+    start_at TIMESTAMPTZ,
+    end_at TIMESTAMPTZ,
+    access_password_hash TEXT,
+    max_attempts INTEGER DEFAULT 1,
+    show_result_mode TEXT DEFAULT 'immediate' CHECK (show_result_mode IN ('immediate', 'after_end', 'never')),
+    show_answer_mode TEXT DEFAULT 'after_end' CHECK (show_answer_mode IN ('immediate', 'after_end', 'never')),
+    exam_mode_strict BOOLEAN DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS class_id UUID;
+ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS start_at TIMESTAMPTZ;
+ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS end_at TIMESTAMPTZ;
+ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS access_password_hash TEXT;
+ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS max_attempts INTEGER DEFAULT 1;
+ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS show_result_mode TEXT DEFAULT 'immediate';
+ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS show_answer_mode TEXT DEFAULT 'after_end';
+ALTER TABLE public.exams ADD COLUMN IF NOT EXISTS exam_mode_strict BOOLEAN DEFAULT true;
 
 CREATE INDEX IF NOT EXISTS idx_exams_creator ON public.exams(creator_id);
 CREATE INDEX IF NOT EXISTS idx_exams_room_code ON public.exams(room_code);
@@ -64,29 +118,31 @@ CREATE INDEX IF NOT EXISTS idx_exams_public ON public.exams(is_public) WHERE is_
 -- ============================================================================
 -- 3. QUESTIONS TABLE (PUBLIC / SAFE: NO CORRECT ANSWER FIELD)
 -- ============================================================================
--- Students fetching this table CANNOT see the correct answer through browser DevTools (F12)
 CREATE TABLE IF NOT EXISTS public.questions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     exam_id UUID NOT NULL REFERENCES public.exams(id) ON DELETE CASCADE,
     order_index INTEGER NOT NULL,
     question_type TEXT NOT NULL DEFAULT 'multiple_choice' CHECK (question_type IN ('multiple_choice', 'true_false_group', 'short_answer')),
     content TEXT NOT NULL,
-    options JSONB NOT NULL DEFAULT '[]'::jsonb, -- Array of strings or sub-item definitions
+    options JSONB NOT NULL DEFAULT '[]'::jsonb,
     media_url TEXT,
     difficulty TEXT DEFAULT 'medium' CHECK (difficulty IN ('easy', 'medium', 'hard')),
+    points NUMERIC(5,2) DEFAULT 0.25,
+    chapter TEXT,
+    cognitive_level TEXT CHECK (cognitive_level IN ('NB', 'TH', 'VD', 'VDC')),
     explanation TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS points NUMERIC(5,2) DEFAULT 0.25;
+ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS chapter TEXT;
+ALTER TABLE public.questions ADD COLUMN IF NOT EXISTS cognitive_level TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_questions_exam_id ON public.questions(exam_id, order_index);
 
 -- ============================================================================
--- 4. QUESTION_SECRET_KEYS TABLE (STRICT SECURED VAULT FOR TEACHER & GRADING RPC ONLY)
+-- 4. QUESTION_SECRET_KEYS TABLE (STRICT SECURED VAULT FOR TEACHER & RPC ONLY)
 -- ============================================================================
--- Stores secret correct answers:
--- - multiple_choice: 'A' or [0]
--- - true_false_group: {"a": true, "b": false, "c": false, "d": true}
--- - short_answer: "12.5"
 CREATE TABLE IF NOT EXISTS public.question_secret_keys (
     question_id UUID PRIMARY KEY REFERENCES public.questions(id) ON DELETE CASCADE,
     exam_id UUID NOT NULL REFERENCES public.exams(id) ON DELETE CASCADE,
@@ -97,7 +153,6 @@ CREATE TABLE IF NOT EXISTS public.question_secret_keys (
 
 CREATE INDEX IF NOT EXISTS idx_question_secret_keys_exam ON public.question_secret_keys(exam_id);
 
--- Legacy backward compatibility table if exists
 CREATE TABLE IF NOT EXISTS public.question_keys (
     question_id UUID PRIMARY KEY REFERENCES public.questions(id) ON DELETE CASCADE,
     correct_option INTEGER[] NOT NULL,
@@ -105,184 +160,617 @@ CREATE TABLE IF NOT EXISTS public.question_keys (
 );
 
 -- ============================================================================
--- 5. SUBMISSIONS TABLE (STUDENT EXAM ATTEMPTS & GRADES)
+-- 5. EXAM_SESSIONS & PROCTOR_LOGS (SERVER-AUTHORITATIVE EXAM LIFECYCLE)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.exam_sessions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    exam_id UUID NOT NULL REFERENCES public.exams(id) ON DELETE CASCADE,
+    user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    class_student_id UUID,
+    candidate_name TEXT,
+    candidate_sbd TEXT,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deadline_at TIMESTAMPTZ NOT NULL,
+    question_order JSONB NOT NULL,
+    option_orders JSONB NOT NULL,
+    draft_answers JSONB NOT NULL DEFAULT '{}'::jsonb,
+    current_question INTEGER NOT NULL DEFAULT 1,
+    answered_count INTEGER NOT NULL DEFAULT 0,
+    tab_switches INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress', 'submitted', 'force_submitted', 'expired')),
+    submitted_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_exam_sessions_exam ON public.exam_sessions(exam_id, status);
+CREATE INDEX IF NOT EXISTS idx_exam_sessions_user ON public.exam_sessions(user_id, exam_id);
+
+CREATE TABLE IF NOT EXISTS public.proctor_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id UUID NOT NULL REFERENCES public.exam_sessions(id) ON DELETE CASCADE,
+    exam_id UUID NOT NULL REFERENCES public.exams(id) ON DELETE CASCADE,
+    event_type TEXT NOT NULL,
+    detail TEXT,
+    occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_proctor_logs_session ON public.proctor_logs(session_id, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_proctor_logs_exam ON public.proctor_logs(exam_id, occurred_at DESC);
+
+-- ============================================================================
+-- 6. SUBMISSIONS TABLE (NO CLIENT INSERT ALLOWED; RPC ONLY)
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS public.submissions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id UUID REFERENCES public.exam_sessions(id) ON DELETE SET NULL,
     exam_id UUID NOT NULL REFERENCES public.exams(id) ON DELETE CASCADE,
     user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     candidate_name TEXT,
     candidate_sbd TEXT,
-    answers JSONB NOT NULL, -- Map: {"0": [1], "1": {"a": true, "b": false}, "2": "12.5"}
+    answers JSONB NOT NULL,
     score NUMERIC(5,2) NOT NULL DEFAULT 0,
     total_questions INTEGER NOT NULL,
     correct_count INTEGER NOT NULL DEFAULT 0,
     time_spent_seconds INTEGER NOT NULL DEFAULT 0,
     tab_switches INTEGER NOT NULL DEFAULT 0,
     exp_awarded INTEGER NOT NULL DEFAULT 0,
-    rank_tier TEXT NOT NULL DEFAULT 'D', -- S, A, B, C, D
+    rank_tier TEXT NOT NULL DEFAULT 'D',
     review_details JSONB DEFAULT '[]'::jsonb,
     submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.submissions ADD COLUMN IF NOT EXISTS session_id UUID REFERENCES public.exam_sessions(id) ON DELETE SET NULL;
 
 CREATE INDEX IF NOT EXISTS idx_submissions_exam_id ON public.submissions(exam_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_user_id ON public.submissions(user_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_score ON public.submissions(exam_id, score DESC);
 
 -- ============================================================================
--- 6. ROW LEVEL SECURITY (RLS) POLICIES
+-- 7. ROW LEVEL SECURITY (RLS) POLICIES (IDEMPOTENT)
 -- ============================================================================
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.exams ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.questions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.question_secret_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.question_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.exam_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.proctor_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.submissions ENABLE ROW LEVEL SECURITY;
 
--- 6.1 Profiles Policies
-CREATE POLICY "Public profiles are viewable by everyone" 
-ON public.profiles FOR SELECT 
-USING (true);
+-- Profiles
+DROP POLICY IF EXISTS "Public profiles are viewable by everyone" ON public.profiles;
+CREATE POLICY "Public profiles are viewable by everyone"
+ON public.profiles FOR SELECT USING (true);
 
-CREATE POLICY "Users can update their own profile" 
-ON public.profiles FOR UPDATE 
-USING (auth.uid() = id);
+DROP POLICY IF EXISTS "Users can update their own profile" ON public.profiles;
+CREATE POLICY "Users can update their own profile"
+ON public.profiles FOR UPDATE USING (auth.uid() = id);
 
--- 6.2 Exams Policies
-CREATE POLICY "Anyone can view public exams or exams they created" 
-ON public.exams FOR SELECT 
-USING (is_public = true OR creator_id = auth.uid());
+-- Exams
+DROP POLICY IF EXISTS "Anyone can view public exams or exams they created" ON public.exams;
+CREATE POLICY "Anyone can view public exams or exams they created"
+ON public.exams FOR SELECT USING (is_public = true OR creator_id = auth.uid());
 
-CREATE POLICY "Authenticated users can create exams" 
-ON public.exams FOR INSERT 
-WITH CHECK (auth.role() = 'authenticated' AND (creator_id = auth.uid() OR creator_id IS NULL));
+DROP POLICY IF EXISTS "Authenticated users can create exams" ON public.exams;
+CREATE POLICY "Authenticated users can create exams"
+ON public.exams FOR INSERT WITH CHECK (auth.role() = 'authenticated' AND (creator_id = auth.uid() OR creator_id IS NULL));
 
-CREATE POLICY "Exam creators can update their own exams" 
-ON public.exams FOR UPDATE 
-USING (creator_id = auth.uid());
+DROP POLICY IF EXISTS "Exam creators can update their own exams" ON public.exams;
+CREATE POLICY "Exam creators can update their own exams"
+ON public.exams FOR UPDATE USING (creator_id = auth.uid());
 
-CREATE POLICY "Exam creators can delete their own exams" 
-ON public.exams FOR DELETE 
-USING (creator_id = auth.uid());
+DROP POLICY IF EXISTS "Exam creators can delete their own exams" ON public.exams;
+CREATE POLICY "Exam creators can delete their own exams"
+ON public.exams FOR DELETE USING (creator_id = auth.uid());
 
--- 6.3 Questions Policies
-CREATE POLICY "Anyone can view questions of readable exams" 
-ON public.questions FOR SELECT 
+-- Questions
+DROP POLICY IF EXISTS "Anyone can view questions of readable exams" ON public.questions;
+CREATE POLICY "Anyone can view questions of readable exams"
+ON public.questions FOR SELECT
 USING (EXISTS (
-    SELECT 1 FROM public.exams e 
-    WHERE e.id = questions.exam_id 
+    SELECT 1 FROM public.exams e
+    WHERE e.id = questions.exam_id
     AND (e.is_public = true OR e.creator_id = auth.uid())
 ));
 
-CREATE POLICY "Exam creators can manage questions" 
-ON public.questions FOR ALL 
+DROP POLICY IF EXISTS "Exam creators can manage questions" ON public.questions;
+CREATE POLICY "Exam creators can manage questions"
+ON public.questions FOR ALL
 USING (EXISTS (
-    SELECT 1 FROM public.exams e 
-    WHERE e.id = questions.exam_id 
+    SELECT 1 FROM public.exams e
+    WHERE e.id = questions.exam_id
     AND e.creator_id = auth.uid()
 ));
 
--- 6.4 Question Secret Keys Policies (ANTI-CHEAT STRICT ISOLATION)
--- Students NEVER have SELECT permissions on question_secret_keys in official exam mode!
-CREATE POLICY "Exam creators can manage question secret keys" 
-ON public.question_secret_keys FOR ALL 
+-- Question Secret Keys (Teachers or Practice Mode only)
+DROP POLICY IF EXISTS "Exam creators can manage question secret keys" ON public.question_secret_keys;
+CREATE POLICY "Exam creators can manage question secret keys"
+ON public.question_secret_keys FOR ALL
 USING (EXISTS (
-    SELECT 1 FROM public.exams e 
-    WHERE e.id = question_secret_keys.exam_id 
+    SELECT 1 FROM public.exams e
+    WHERE e.id = question_secret_keys.exam_id
     AND e.creator_id = auth.uid()
 ));
 
-CREATE POLICY "Students can view question secret keys only in practice mode" 
-ON public.question_secret_keys FOR SELECT 
+DROP POLICY IF EXISTS "Students can view question secret keys only in practice mode" ON public.question_secret_keys;
+CREATE POLICY "Students can view question secret keys only in practice mode"
+ON public.question_secret_keys FOR SELECT
 USING (EXISTS (
-    SELECT 1 FROM public.exams e 
-    WHERE e.id = question_secret_keys.exam_id 
+    SELECT 1 FROM public.exams e
+    WHERE e.id = question_secret_keys.exam_id
     AND (e.creator_id = auth.uid() OR e.mode = 'practice')
 ));
 
--- 6.5 Submissions Policies
-CREATE POLICY "Students can view their own submissions" 
-ON public.submissions FOR SELECT 
-USING (user_id = auth.uid());
+-- Exam Sessions & Proctor Logs
+DROP POLICY IF EXISTS "Students can view their own exam sessions" ON public.exam_sessions;
+CREATE POLICY "Students can view their own exam sessions"
+ON public.exam_sessions FOR SELECT USING (user_id = auth.uid());
 
-CREATE POLICY "Exam creators can view all submissions for their exams" 
-ON public.submissions FOR SELECT 
+DROP POLICY IF EXISTS "Exam creators can view all sessions for their exams" ON public.exam_sessions;
+CREATE POLICY "Exam creators can view all sessions for their exams"
+ON public.exam_sessions FOR SELECT
 USING (EXISTS (
-    SELECT 1 FROM public.exams e 
-    WHERE e.id = submissions.exam_id 
+    SELECT 1 FROM public.exams e
+    WHERE e.id = exam_sessions.exam_id
     AND e.creator_id = auth.uid()
 ));
 
-CREATE POLICY "Anyone can insert submission via client or RPC" 
-ON public.submissions FOR INSERT 
-WITH CHECK (true);
+DROP POLICY IF EXISTS "Exam creators can view proctor logs for their exams" ON public.proctor_logs;
+CREATE POLICY "Exam creators can view proctor logs for their exams"
+ON public.proctor_logs FOR SELECT
+USING (EXISTS (
+    SELECT 1 FROM public.exams e
+    WHERE e.id = proctor_logs.exam_id
+    AND e.creator_id = auth.uid()
+));
+
+-- Submissions (STRICT: NO CLIENT INSERT)
+DROP POLICY IF EXISTS "Anyone can insert submission via client or RPC" ON public.submissions;
+
+DROP POLICY IF EXISTS "Students can view their own submissions" ON public.submissions;
+CREATE POLICY "Students can view their own submissions"
+ON public.submissions FOR SELECT USING (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "Exam creators can view all submissions for their exams" ON public.submissions;
+CREATE POLICY "Exam creators can view all submissions for their exams"
+ON public.submissions FOR SELECT
+USING (EXISTS (
+    SELECT 1 FROM public.exams e
+    WHERE e.id = submissions.exam_id
+    AND e.creator_id = auth.uid()
+));
 
 -- ============================================================================
--- 7. SECURED RPC FUNCTION: submit_exam (Anti-Cheat 3-Part Server-Side Grading)
+-- 8. HELPER: Shuffle option indices keeping "Cả A..." / "Tất cả..." anchored
 -- ============================================================================
-CREATE OR REPLACE FUNCTION submit_exam(
-    p_exam_id UUID,
-    p_answers JSONB,
-    p_time_spent INTEGER,
-    p_tab_switches INTEGER DEFAULT 0,
-    p_candidate_name TEXT DEFAULT NULL,
-    p_candidate_sbd TEXT DEFAULT NULL
+CREATE OR REPLACE FUNCTION public.internal_build_shuffled_options(
+    p_options JSONB,
+    p_should_shuffle BOOLEAN
 )
 RETURNS JSONB
 LANGUAGE plpgsql
-SECURITY DEFINER -- Runs with elevated privileges to read question_secret_keys safely
+AS $$
+DECLARE
+    v_len INTEGER := COALESCE(jsonb_array_length(p_options), 0);
+    v_anchored INTEGER[] := '{}';
+    v_movable INTEGER[] := '{}';
+    v_idx INTEGER;
+    v_opt_text TEXT;
+    v_result INTEGER[];
+BEGIN
+    IF v_len <= 1 OR NOT p_should_shuffle THEN
+        SELECT COALESCE(array_agg(i), '{}') INTO v_result
+        FROM generate_series(0, GREATEST(v_len - 1, -1)) AS i;
+        RETURN to_jsonb(v_result);
+    END IF;
+
+    FOR v_idx IN 0..(v_len - 1) LOOP
+        v_opt_text := LOWER(COALESCE(p_options->>v_idx, ''));
+        IF v_opt_text LIKE '%cả a%'
+           OR v_opt_text LIKE '%tất cả đều%'
+           OR v_opt_text LIKE '%tất cả các phương án%' THEN
+            v_anchored := array_append(v_anchored, v_idx);
+        ELSE
+            v_movable := array_append(v_movable, v_idx);
+        END IF;
+    END LOOP;
+
+    SELECT COALESCE(array_agg(x ORDER BY random()), '{}') INTO v_movable
+    FROM unnest(v_movable) AS x;
+
+    v_result := v_movable || v_anchored;
+    RETURN to_jsonb(v_result);
+END;
+$$;
+
+-- ============================================================================
+-- 9. RPC 1: start_exam (Validates schedule/password/attempts, shuffles server-side)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.start_exam(
+    p_exam_id UUID,
+    p_password TEXT DEFAULT NULL,
+    p_candidate_name TEXT DEFAULT NULL,
+    p_candidate_sbd TEXT DEFAULT NULL,
+    p_class_student_id UUID DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
+    v_exam RECORD;
+    v_uid UUID := auth.uid();
+    v_attempt_count INTEGER := 0;
+    v_session RECORD;
+    v_q RECORD;
+    v_q_order JSONB := '[]'::jsonb;
+    v_opt_orders JSONB := '{}'::jsonb;
+    v_opt_perm JSONB;
+    v_questions_payload JSONB := '[]'::jsonb;
+    v_raw_options JSONB;
+    v_shuffled_options JSONB;
+    v_perm_idx INTEGER;
+BEGIN
+    SELECT * INTO v_exam FROM public.exams WHERE id = p_exam_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Exam not found';
+    END IF;
+
+    IF v_exam.start_at IS NOT NULL AND NOW() < v_exam.start_at THEN
+        RAISE EXCEPTION 'Exam has not started yet';
+    END IF;
+
+    IF v_exam.end_at IS NOT NULL AND NOW() > v_exam.end_at THEN
+        RAISE EXCEPTION 'Exam window has closed';
+    END IF;
+
+    IF v_exam.access_password_hash IS NOT NULL AND v_exam.access_password_hash <> '' THEN
+        IF p_password IS NULL OR crypt(p_password, v_exam.access_password_hash) <> v_exam.access_password_hash THEN
+            RAISE EXCEPTION 'Invalid exam password';
+        END IF;
+    END IF;
+
+    -- Resume active in-progress session if still valid
+    IF v_uid IS NOT NULL THEN
+        SELECT * INTO v_session
+        FROM public.exam_sessions
+        WHERE exam_id = p_exam_id
+          AND user_id = v_uid
+          AND status = 'in_progress'
+          AND deadline_at > NOW()
+        ORDER BY started_at DESC
+        LIMIT 1;
+    ELSIF p_class_student_id IS NOT NULL THEN
+        SELECT * INTO v_session
+        FROM public.exam_sessions
+        WHERE exam_id = p_exam_id
+          AND class_student_id = p_class_student_id
+          AND status = 'in_progress'
+          AND deadline_at > NOW()
+        ORDER BY started_at DESC
+        LIMIT 1;
+    END IF;
+
+    IF v_session.id IS NULL THEN
+        -- Enforce max_attempts for authenticated or roster-linked candidates
+        IF v_exam.max_attempts IS NOT NULL AND v_exam.max_attempts > 0 THEN
+            IF v_uid IS NOT NULL THEN
+                SELECT COUNT(*) INTO v_attempt_count
+                FROM public.exam_sessions
+                WHERE exam_id = p_exam_id AND user_id = v_uid AND status <> 'expired';
+            ELSIF p_class_student_id IS NOT NULL THEN
+                SELECT COUNT(*) INTO v_attempt_count
+                FROM public.exam_sessions
+                WHERE exam_id = p_exam_id AND class_student_id = p_class_student_id AND status <> 'expired';
+            END IF;
+
+            IF v_attempt_count >= v_exam.max_attempts THEN
+                RAISE EXCEPTION 'Maximum exam attempts reached';
+            END IF;
+        END IF;
+
+        -- Build server-side question & option permutations
+        FOR v_q IN
+            SELECT id, options, question_type
+            FROM public.questions
+            WHERE exam_id = p_exam_id
+            ORDER BY CASE WHEN v_exam.shuffle_questions THEN random() ELSE order_index::DOUBLE PRECISION END ASC
+        LOOP
+            v_q_order := v_q_order || to_jsonb(v_q.id);
+            IF v_q.question_type = 'multiple_choice' THEN
+                v_opt_perm := public.internal_build_shuffled_options(v_q.options, v_exam.shuffle_options);
+            ELSE
+                v_opt_perm := public.internal_build_shuffled_options(v_q.options, false);
+            END IF;
+            v_opt_orders := jsonb_set(v_opt_orders, ARRAY[v_q.id::TEXT], v_opt_perm);
+        END LOOP;
+
+        INSERT INTO public.exam_sessions (
+            exam_id,
+            user_id,
+            class_student_id,
+            candidate_name,
+            candidate_sbd,
+            started_at,
+            deadline_at,
+            question_order,
+            option_orders
+        ) VALUES (
+            p_exam_id,
+            v_uid,
+            p_class_student_id,
+            p_candidate_name,
+            p_candidate_sbd,
+            NOW(),
+            NOW() + (GREATEST(1, v_exam.duration_minutes) || ' minutes')::INTERVAL,
+            v_q_order,
+            v_opt_orders
+        )
+        RETURNING * INTO v_session;
+    END IF;
+
+    -- Build safe questions payload (STRICTLY NO correct_answer)
+    FOR v_q IN
+        SELECT q.id, q.order_index, q.question_type, q.content, q.options, q.media_url, q.difficulty, q.points, q.chapter, q.cognitive_level
+        FROM jsonb_array_elements_text(v_session.question_order) WITH ORDINALITY AS ord(q_id, pos)
+        JOIN public.questions q ON q.id = ord.q_id::UUID
+        ORDER BY ord.pos ASC
+    LOOP
+        v_raw_options := v_q.options;
+        v_opt_perm := COALESCE(v_session.option_orders->(v_q.id::TEXT), '[]'::jsonb);
+        v_shuffled_options := '[]'::jsonb;
+
+        IF jsonb_array_length(v_opt_perm) > 0 THEN
+            FOR v_perm_idx IN 0..(jsonb_array_length(v_opt_perm) - 1) LOOP
+                v_shuffled_options := v_shuffled_options || jsonb_build_array(
+                    v_raw_options->((v_opt_perm->>v_perm_idx)::INTEGER)
+                );
+            END LOOP;
+        ELSE
+            v_shuffled_options := v_raw_options;
+        END IF;
+
+        v_questions_payload := v_questions_payload || jsonb_build_object(
+            'id', v_q.id,
+            'order_index', v_q.order_index,
+            'question_type', v_q.question_type,
+            'content', v_q.content,
+            'options', v_shuffled_options,
+            'media_url', v_q.media_url,
+            'difficulty', v_q.difficulty,
+            'points', COALESCE(v_q.points, 0.25),
+            'chapter', v_q.chapter,
+            'cognitive_level', v_q.cognitive_level
+        );
+    END LOOP;
+
+    RETURN jsonb_build_object(
+        'session_id', v_session.id,
+        'exam_id', v_exam.id,
+        'title', v_exam.title,
+        'subject', v_exam.subject,
+        'duration_minutes', v_exam.duration_minutes,
+        'mode', v_exam.mode,
+        'exam_mode_strict', COALESCE(v_exam.exam_mode_strict, true),
+        'server_now', NOW(),
+        'started_at', v_session.started_at,
+        'deadline_at', v_session.deadline_at,
+        'draft_answers', v_session.draft_answers,
+        'current_question', v_session.current_question,
+        'tab_switches', v_session.tab_switches,
+        'questions', v_questions_payload
+    );
+END;
+$$;
+
+-- ============================================================================
+-- 10. RPC 2: save_exam_draft (Persists progress & answers server-side)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.save_exam_draft(
+    p_session_id UUID,
+    p_draft_answers JSONB,
+    p_current_question INTEGER DEFAULT 1,
+    p_answered_count INTEGER DEFAULT 0
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_session RECORD;
+BEGIN
+    SELECT * INTO v_session FROM public.exam_sessions WHERE id = p_session_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Exam session not found';
+    END IF;
+
+    IF v_session.user_id IS NOT NULL AND auth.uid() IS DISTINCT FROM v_session.user_id THEN
+        RAISE EXCEPTION 'Unauthorized session access';
+    END IF;
+
+    IF v_session.status <> 'in_progress' THEN
+        RETURN jsonb_build_object('saved', false, 'status', v_session.status);
+    END IF;
+
+    IF NOW() > v_session.deadline_at + INTERVAL '30 seconds' THEN
+        RETURN jsonb_build_object('saved', false, 'status', 'expired');
+    END IF;
+
+    UPDATE public.exam_sessions
+    SET
+        draft_answers = COALESCE(p_draft_answers, '{}'::jsonb),
+        current_question = GREATEST(1, COALESCE(p_current_question, 1)),
+        answered_count = GREATEST(0, COALESCE(p_answered_count, 0)),
+        updated_at = NOW()
+    WHERE id = p_session_id;
+
+    RETURN jsonb_build_object('saved', true, 'server_now', NOW());
+END;
+$$;
+
+-- ============================================================================
+-- 11. RPC 3: log_proctor_event (Atomic violation logging + counter increment)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.log_proctor_event(
+    p_session_id UUID,
+    p_event_type TEXT,
+    p_detail TEXT DEFAULT ''
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_session RECORD;
+    v_new_count INTEGER;
+BEGIN
+    SELECT * INTO v_session FROM public.exam_sessions WHERE id = p_session_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Exam session not found';
+    END IF;
+
+    IF v_session.status <> 'in_progress' THEN
+        RETURN jsonb_build_object('logged', false, 'tab_switches', v_session.tab_switches);
+    END IF;
+
+    INSERT INTO public.proctor_logs (session_id, exam_id, event_type, detail)
+    VALUES (p_session_id, v_session.exam_id, COALESCE(p_event_type, 'unknown'), p_detail);
+
+    UPDATE public.exam_sessions
+    SET tab_switches = tab_switches + 1, updated_at = NOW()
+    WHERE id = p_session_id
+    RETURNING tab_switches INTO v_new_count;
+
+    RETURN jsonb_build_object('logged', true, 'tab_switches', v_new_count);
+END;
+$$;
+
+-- ============================================================================
+-- 12. INTERNAL GRADING HELPER (Decodes shuffled options & GDPT 2018 weights)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.internal_grade_session(
+    p_session_id UUID,
+    p_answers JSONB,
+    p_target_status TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_session RECORD;
+    v_exam RECORD;
+    v_effective_answers JSONB;
     v_total_questions INTEGER := 0;
     v_correct_count INTEGER := 0;
-    v_total_points NUMERIC(6,3) := 0;
+    v_earned_points NUMERIC(8,3) := 0;
+    v_max_points NUMERIC(8,3) := 0;
     v_score NUMERIC(5,2) := 0;
     v_accuracy NUMERIC(5,1) := 0;
     v_exp_earned INTEGER := 0;
     v_rank_tier TEXT := 'D';
     v_q RECORD;
     v_user_ans_json JSONB;
+    v_decoded_indices INTEGER[];
+    v_opt_perm JSONB;
+    v_perm_idx INTEGER;
+    v_orig_idx INTEGER;
     v_correct_key JSONB;
-    v_submission_id UUID;
-    v_uid UUID := auth.uid();
-    v_review_details JSONB := '[]'::jsonb;
-    v_item_detail JSONB;
-    v_q_points NUMERIC(5,2);
+    v_key_indices INTEGER[];
+    v_q_max_points NUMERIC(5,2);
+    v_q_earned NUMERIC(6,3);
     v_sub_matches INTEGER;
     v_user_text TEXT;
     v_key_text TEXT;
-    v_user_opt INTEGER;
-    v_key_opt INTEGER;
+    v_review_details JSONB := '[]'::jsonb;
+    v_submission_id UUID;
+    v_time_spent INTEGER := 0;
+    v_can_show_result BOOLEAN := false;
+    v_can_show_answer BOOLEAN := false;
+    v_is_teacher BOOLEAN := false;
     v_new_level INTEGER := 1;
     v_new_streak INTEGER := 1;
 BEGIN
-    -- 1. Loop through all questions in this exam
-    FOR v_q IN 
-        SELECT 
-            q.id, 
-            q.order_index, 
-            q.question_type, 
-            q.content, 
-            COALESCE(k.correct_answer, 
-                CASE 
-                    WHEN lk.correct_option IS NOT NULL THEN to_jsonb(lk.correct_option) 
-                    ELSE '[]'::jsonb 
+    SELECT * INTO v_session FROM public.exam_sessions WHERE id = p_session_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Exam session not found';
+    END IF;
+
+    SELECT * INTO v_exam FROM public.exams WHERE id = v_session.exam_id;
+
+    -- Idempotent return if already submitted
+    IF v_session.status <> 'in_progress' THEN
+        SELECT id, score, total_questions, correct_count, time_spent_seconds, tab_switches, exp_awarded, rank_tier
+        INTO v_q
+        FROM public.submissions
+        WHERE session_id = p_session_id
+        ORDER BY submitted_at DESC
+        LIMIT 1;
+        IF FOUND THEN
+            RETURN jsonb_build_object(
+                'submission_id', v_q.id,
+                'session_id', p_session_id,
+                'exam_id', v_session.exam_id,
+                'score', v_q.score,
+                'score100', ROUND(v_q.score * 10.0, 1),
+                'total_questions', v_q.total_questions,
+                'correct_count', v_q.correct_count,
+                'time_spent_seconds', v_q.time_spent_seconds,
+                'tab_switches', v_q.tab_switches,
+                'exp_earned', v_q.exp_awarded,
+                'rank_tier', v_q.rank_tier,
+                'status', v_session.status
+            );
+        END IF;
+    END IF;
+
+    -- Enforce server deadline: if past deadline + 30s grace, use latest persisted draft_answers
+    IF NOW() > v_session.deadline_at + INTERVAL '30 seconds' OR p_answers IS NULL THEN
+        v_effective_answers := COALESCE(v_session.draft_answers, '{}'::jsonb);
+    ELSE
+        v_effective_answers := p_answers;
+    END IF;
+
+    v_time_spent := GREATEST(0, EXTRACT(EPOCH FROM (LEAST(NOW(), v_session.deadline_at) - v_session.started_at))::INTEGER);
+
+    FOR v_q IN
+        SELECT
+            q.id,
+            q.order_index,
+            q.question_type,
+            COALESCE(q.points,
+                CASE
+                    WHEN q.question_type = 'true_false_group' THEN 1.00
+                    WHEN q.question_type = 'short_answer' THEN 0.50
+                    ELSE 0.25
                 END
+            ) AS points,
+            COALESCE(k.correct_answer,
+                CASE WHEN lk.correct_option IS NOT NULL THEN to_jsonb(lk.correct_option) ELSE '[]'::jsonb END
             ) AS correct_answer,
             COALESCE(k.explanation, q.explanation) AS explanation
         FROM public.questions q
         LEFT JOIN public.question_secret_keys k ON k.question_id = q.id
         LEFT JOIN public.question_keys lk ON lk.question_id = q.id
-        WHERE q.exam_id = p_exam_id
+        WHERE q.exam_id = v_session.exam_id
         ORDER BY q.order_index ASC
     LOOP
         v_total_questions := v_total_questions + 1;
-        v_user_ans_json := p_answers->(v_q.order_index::TEXT);
-        v_correct_key := v_q.correct_answer;
-        v_q_points := 0;
+        v_q_max_points := GREATEST(0.01, v_q.points);
+        v_max_points := v_max_points + v_q_max_points;
+        v_q_earned := 0;
 
-        -- CASE A: True/False Group 4-items (Part II)
+        -- Lookup answer by question UUID first, fallback to order_index
+        v_user_ans_json := COALESCE(
+            v_effective_answers->(v_q.id::TEXT),
+            v_effective_answers->(v_q.order_index::TEXT)
+        );
+        v_correct_key := v_q.correct_answer;
+
         IF v_q.question_type = 'true_false_group' THEN
             v_sub_matches := 0;
             IF v_user_ans_json IS NOT NULL AND jsonb_typeof(v_user_ans_json) = 'object' THEN
@@ -291,170 +779,216 @@ BEGIN
                 IF (v_user_ans_json->>'c') IS NOT NULL AND (v_user_ans_json->>'c' = v_correct_key->>'c') THEN v_sub_matches := v_sub_matches + 1; END IF;
                 IF (v_user_ans_json->>'d') IS NOT NULL AND (v_user_ans_json->>'d' = v_correct_key->>'d') THEN v_sub_matches := v_sub_matches + 1; END IF;
             END IF;
-
-            -- Standard Ministry of Education / Azota True-False Grading Scale:
-            -- 1 match = 0.10, 2 matches = 0.25, 3 matches = 0.50, 4 matches = 1.00
-            IF v_sub_matches = 1 THEN v_q_points := 0.10;
-            ELSIF v_sub_matches = 2 THEN v_q_points := 0.25;
-            ELSIF v_sub_matches = 3 THEN v_q_points := 0.50;
-            ELSIF v_sub_matches = 4 THEN v_q_points := 1.00; v_correct_count := v_correct_count + 1;
+            IF v_sub_matches = 1 THEN v_q_earned := ROUND(v_q_max_points * 0.10, 3);
+            ELSIF v_sub_matches = 2 THEN v_q_earned := ROUND(v_q_max_points * 0.25, 3);
+            ELSIF v_sub_matches = 3 THEN v_q_earned := ROUND(v_q_max_points * 0.50, 3);
+            ELSIF v_sub_matches = 4 THEN v_q_earned := v_q_max_points; v_correct_count := v_correct_count + 1;
             END IF;
 
-        -- CASE B: Short Answer Numerical Fill-in (Part III)
         ELSIF v_q.question_type = 'short_answer' THEN
             v_user_text := LOWER(TRIM(REGEXP_REPLACE(COALESCE(v_user_ans_json #>> '{}', ''), ',', '.', 'g')));
             v_key_text := LOWER(TRIM(REGEXP_REPLACE(COALESCE(v_correct_key #>> '{}', ''), ',', '.', 'g')));
-            
-            -- Strip trailing decimals if integer (e.g. 12.0 -> 12)
             v_user_text := REGEXP_REPLACE(v_user_text, '\.0+$', '');
             v_key_text := REGEXP_REPLACE(v_key_text, '\.0+$', '');
-
             IF v_user_text <> '' AND v_user_text = v_key_text THEN
-                v_q_points := 1.00;
+                v_q_earned := v_q_max_points;
                 v_correct_count := v_correct_count + 1;
             END IF;
 
-        -- CASE C: Standard Multiple Choice ABCD (Part I)
         ELSE
-            IF v_user_ans_json IS NOT NULL THEN
-                -- Check if array format [0] or single string "A"
-                IF jsonb_typeof(v_user_ans_json) = 'array' AND jsonb_typeof(v_correct_key) = 'array' THEN
-                    IF v_user_ans_json = v_correct_key THEN
-                        v_q_points := 1.00;
-                        v_correct_count := v_correct_count + 1;
+            -- Decode shuffled option indices back to original option indices
+            v_opt_perm := COALESCE(v_session.option_orders->(v_q.id::TEXT), '[]'::jsonb);
+            v_decoded_indices := '{}';
+            IF v_user_ans_json IS NOT NULL AND jsonb_typeof(v_user_ans_json) = 'array' THEN
+                FOR v_perm_idx IN 0..(jsonb_array_length(v_user_ans_json) - 1) LOOP
+                    v_orig_idx := (v_user_ans_json->>v_perm_idx)::INTEGER;
+                    IF jsonb_array_length(v_opt_perm) > v_orig_idx AND v_orig_idx >= 0 THEN
+                        v_decoded_indices := array_append(v_decoded_indices, (v_opt_perm->>v_orig_idx)::INTEGER);
+                    ELSE
+                        v_decoded_indices := array_append(v_decoded_indices, v_orig_idx);
                     END IF;
-                ELSE
-                    v_user_text := UPPER(TRIM(COALESCE(v_user_ans_json #>> '{}', '')));
-                    v_key_text := UPPER(TRIM(COALESCE(v_correct_key #>> '{}', '')));
-                    IF v_user_text <> '' AND v_user_text = v_key_text THEN
-                        v_q_points := 1.00;
-                        v_correct_count := v_correct_count + 1;
-                    END IF;
+                END LOOP;
+            END IF;
+
+            SELECT COALESCE(array_agg(x ORDER BY x), '{}') INTO v_decoded_indices FROM unnest(v_decoded_indices) AS x;
+
+            IF jsonb_typeof(v_correct_key) = 'array' THEN
+                SELECT COALESCE(array_agg((val #>> '{}')::INTEGER ORDER BY (val #>> '{}')::INTEGER), '{}')
+                INTO v_key_indices
+                FROM jsonb_array_elements(v_correct_key) AS val;
+                IF array_length(v_decoded_indices, 1) > 0 AND v_decoded_indices = v_key_indices THEN
+                    v_q_earned := v_q_max_points;
+                    v_correct_count := v_correct_count + 1;
+                END IF;
+            ELSE
+                v_key_text := UPPER(TRIM(COALESCE(v_correct_key #>> '{}', '')));
+                IF array_length(v_decoded_indices, 1) = 1 AND CHR(65 + v_decoded_indices[1]) = v_key_text THEN
+                    v_q_earned := v_q_max_points;
+                    v_correct_count := v_correct_count + 1;
                 END IF;
             END IF;
         END IF;
 
-        v_total_points := v_total_points + v_q_points;
+        v_earned_points := v_earned_points + v_q_earned;
 
-        -- Build review detail record
-        v_item_detail := jsonb_build_object(
+        v_review_details := v_review_details || jsonb_build_object(
+            'question_id', v_q.id,
             'order_index', v_q.order_index,
             'question_type', v_q.question_type,
-            'points_awarded', v_q_points,
+            'points_max', v_q_max_points,
+            'points_awarded', v_q_earned,
             'user_answer', v_user_ans_json,
             'correct_answer', v_correct_key,
             'explanation', v_q.explanation
         );
-        v_review_details := v_review_details || v_item_detail;
     END LOOP;
 
-    -- Avoid division by zero: normalize to 10-point scale
+    IF v_max_points > 0 THEN
+        v_score := ROUND((v_earned_points / v_max_points) * 10.0, 2);
+    END IF;
     IF v_total_questions > 0 THEN
-        v_score := ROUND((v_total_points / v_total_questions::NUMERIC) * 10.0, 2);
         v_accuracy := ROUND((v_correct_count::NUMERIC / v_total_questions::NUMERIC) * 100.0, 1);
-    ELSE
-        v_score := 0;
-        v_accuracy := 0;
     END IF;
 
-    -- Determine Anime S/A/B/C/D Rank Tier
-    IF v_score >= 9.0 THEN
-        v_rank_tier := 'S';
-    ELSIF v_score >= 8.0 THEN
-        v_rank_tier := 'A';
-    ELSIF v_score >= 6.5 THEN
-        v_rank_tier := 'B';
-    ELSIF v_score >= 5.0 THEN
-        v_rank_tier := 'C';
-    ELSE
-        v_rank_tier := 'D';
+    IF v_score >= 9.0 THEN v_rank_tier := 'S';
+    ELSIF v_score >= 8.0 THEN v_rank_tier := 'A';
+    ELSIF v_score >= 6.5 THEN v_rank_tier := 'B';
+    ELSIF v_score >= 5.0 THEN v_rank_tier := 'C';
+    ELSE v_rank_tier := 'D';
     END IF;
 
-    -- Calculate Anime RPG EXP Reward (150 EXP per level threshold)
-    -- +20 EXP per correct question, +50 EXP bonus for zero tab switches, +100 for S-rank
-    v_exp_earned := (v_correct_count * 20) 
-        + (CASE WHEN p_tab_switches = 0 THEN 50 ELSE 0 END) 
+    v_exp_earned := (v_correct_count * 20)
+        + (CASE WHEN v_session.tab_switches = 0 THEN 50 ELSE 0 END)
         + (CASE WHEN v_rank_tier = 'S' THEN 100 ELSE 0 END);
 
-    -- 2. Insert into submissions
+    UPDATE public.exam_sessions
+    SET
+        status = p_target_status,
+        draft_answers = v_effective_answers,
+        submitted_at = NOW(),
+        updated_at = NOW()
+    WHERE id = p_session_id;
+
     INSERT INTO public.submissions (
-        exam_id,
-        user_id,
-        candidate_name,
-        candidate_sbd,
-        answers,
-        score,
-        total_questions,
-        correct_count,
-        time_spent_seconds,
-        tab_switches,
-        exp_awarded,
-        rank_tier,
-        review_details
+        session_id, exam_id, user_id, candidate_name, candidate_sbd,
+        answers, score, total_questions, correct_count, time_spent_seconds,
+        tab_switches, exp_awarded, rank_tier, review_details
     ) VALUES (
-        p_exam_id,
-        v_uid,
-        p_candidate_name,
-        p_candidate_sbd,
-        p_answers,
-        v_score,
-        v_total_questions,
-        v_correct_count,
-        p_time_spent,
-        p_tab_switches,
-        v_exp_earned,
-        v_rank_tier,
-        v_review_details
+        p_session_id, v_session.exam_id, v_session.user_id, v_session.candidate_name, v_session.candidate_sbd,
+        v_effective_answers, v_score, v_total_questions, v_correct_count, v_time_spent,
+        v_session.tab_switches, v_exp_earned, v_rank_tier, v_review_details
     ) RETURNING id INTO v_submission_id;
 
-    -- 3. Atomic Profile Update: EXP, Level (150 EXP/level), Rank, and Streak
-    IF v_uid IS NOT NULL THEN
+    IF v_session.user_id IS NOT NULL THEN
+        PERFORM set_config('app.bypass_profile_guard', 'true', true);
         UPDATE public.profiles
-        SET 
+        SET
             exp = profiles.exp + v_exp_earned,
             level = GREATEST(1, FLOOR((profiles.exp + v_exp_earned) / 150) + 1),
             total_answered = profiles.total_answered + v_total_questions,
             total_correct = profiles.total_correct + v_correct_count,
             rank_tier = v_rank_tier,
-            streak_days = CASE 
+            streak_days = CASE
                 WHEN profiles.last_active_date = CURRENT_DATE THEN profiles.streak_days
                 WHEN profiles.last_active_date = CURRENT_DATE - INTERVAL '1 day' THEN profiles.streak_days + 1
                 ELSE 1
             END,
             last_active_date = CURRENT_DATE,
             updated_at = NOW()
-        WHERE profiles.id = v_uid
+        WHERE profiles.id = v_session.user_id
         RETURNING level, streak_days INTO v_new_level, v_new_streak;
     END IF;
 
-    -- 4. Return secure summary result (Zero secret keys leaked in official mode)
+    v_is_teacher := (auth.uid() IS NOT NULL AND auth.uid() = v_exam.creator_id);
+    v_can_show_result := v_is_teacher
+        OR v_exam.show_result_mode = 'immediate'
+        OR (v_exam.show_result_mode = 'after_end' AND v_exam.end_at IS NOT NULL AND NOW() >= v_exam.end_at);
+
+    v_can_show_answer := v_is_teacher
+        OR v_exam.mode = 'practice'
+        OR v_exam.show_answer_mode = 'immediate'
+        OR (v_exam.show_answer_mode = 'after_end' AND v_exam.end_at IS NOT NULL AND NOW() >= v_exam.end_at);
+
     RETURN jsonb_build_object(
         'submission_id', v_submission_id,
-        'exam_id', p_exam_id,
-        'score', v_score,
-        'score100', ROUND(v_score * 10.0, 1),
+        'session_id', p_session_id,
+        'exam_id', v_session.exam_id,
+        'status', p_target_status,
+        'score', CASE WHEN v_can_show_result THEN v_score ELSE NULL END,
+        'score100', CASE WHEN v_can_show_result THEN ROUND(v_score * 10.0, 1) ELSE NULL END,
         'total_questions', v_total_questions,
-        'correct_count', v_correct_count,
-        'accuracy', v_accuracy,
-        'rank_tier', v_rank_tier,
+        'correct_count', CASE WHEN v_can_show_result THEN v_correct_count ELSE NULL END,
+        'accuracy', CASE WHEN v_can_show_result THEN v_accuracy ELSE NULL END,
+        'rank_tier', CASE WHEN v_can_show_result THEN v_rank_tier ELSE NULL END,
         'exp_earned', v_exp_earned,
         'new_level', v_new_level,
-        'new_rank', v_rank_tier,
         'streak_days', v_new_streak,
-        'time_spent_seconds', p_time_spent,
-        'tab_switches', p_tab_switches,
-        'review_details', v_review_details
+        'time_spent_seconds', v_time_spent,
+        'tab_switches', v_session.tab_switches,
+        'review_details', CASE WHEN v_can_show_answer THEN v_review_details ELSE '[]'::jsonb END
     );
 END;
 $$;
 
 -- ============================================================================
--- 8. TRIGGER: Automatic Profile Creation on User Signup
+-- 13. RPC 4 & 5: submit_exam & force_submit_session
+-- ============================================================================
+DROP FUNCTION IF EXISTS public.submit_exam(UUID, JSONB, INTEGER, INTEGER, TEXT, TEXT);
+
+CREATE OR REPLACE FUNCTION public.submit_exam(
+    p_session_id UUID,
+    p_answers JSONB DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_session RECORD;
+BEGIN
+    SELECT * INTO v_session FROM public.exam_sessions WHERE id = p_session_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Exam session not found';
+    END IF;
+    IF v_session.user_id IS NOT NULL AND auth.uid() IS DISTINCT FROM v_session.user_id THEN
+        RAISE EXCEPTION 'Unauthorized submit attempt';
+    END IF;
+    RETURN public.internal_grade_session(p_session_id, p_answers, 'submitted');
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.force_submit_session(
+    p_session_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_session RECORD;
+    v_exam RECORD;
+BEGIN
+    SELECT * INTO v_session FROM public.exam_sessions WHERE id = p_session_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Exam session not found';
+    END IF;
+    SELECT * INTO v_exam FROM public.exams WHERE id = v_session.exam_id;
+    IF auth.uid() IS NULL OR auth.uid() <> v_exam.creator_id THEN
+        RAISE EXCEPTION 'Only the exam creator can force-submit a session';
+    END IF;
+    RETURN public.internal_grade_session(p_session_id, v_session.draft_answers, 'force_submitted');
+END;
+$$;
+
+-- ============================================================================
+-- 14. TRIGGER: Automatic Profile Creation on User Signup
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER 
+RETURNS TRIGGER
 LANGUAGE plpgsql
-SECURITY DEFINER 
+SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN

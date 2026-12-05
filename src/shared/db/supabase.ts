@@ -295,33 +295,123 @@ export class SupabaseSyncService {
   }
 
   // ==========================================================================
-  // SECURED RPC EXAM GRADING (Anti-Cheat Server-Side Evaluation)
+  // SECURED AZOTA SERVER-SIDE EXAM LIFECYCLE RPCs (5 RPCs)
   // ==========================================================================
+  async startExamSession(params: {
+    examId: string;
+    password?: string;
+    candidateName?: string;
+    candidateSbd?: string;
+    classStudentId?: string;
+  }): Promise<{
+    success: boolean;
+    data?: {
+      session_id: string;
+      exam_id: string;
+      title: string;
+      subject: string;
+      duration_minutes: number;
+      mode: 'practice' | 'official';
+      exam_mode_strict: boolean;
+      server_now: string;
+      started_at: string;
+      deadline_at: string;
+      draft_answers: Record<string, unknown>;
+      current_question: number;
+      tab_switches: number;
+      questions: Array<{
+        id: string;
+        order_index: number;
+        question_type: string;
+        content: string;
+        options: string[];
+        media_url?: string;
+        difficulty?: string;
+        points?: number;
+        chapter?: string;
+        cognitive_level?: string;
+      }>;
+    };
+    error?: string;
+  }> {
+    if (!this.client) return { success: false, error: 'Supabase chưa kết nối.' };
+    try {
+      const { data, error } = await this.client.rpc('start_exam', {
+        p_exam_id: params.examId,
+        p_password: params.password ?? null,
+        p_candidate_name: params.candidateName ?? null,
+        p_candidate_sbd: params.candidateSbd ?? null,
+        p_class_student_id: params.classStudentId ?? null,
+      });
+      if (error) return { success: false, error: error.message };
+      return { success: true, data };
+    } catch (err: unknown) {
+      return { success: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async saveExamDraft(
+    sessionId: string,
+    draftAnswers: Record<string, unknown>,
+    currentQuestion: number = 1,
+    answeredCount: number = 0
+  ): Promise<{ saved: boolean; status?: string }> {
+    if (!this.client) return { saved: false };
+    try {
+      const { data, error } = await this.client.rpc('save_exam_draft', {
+        p_session_id: sessionId,
+        p_draft_answers: draftAnswers,
+        p_current_question: currentQuestion,
+        p_answered_count: answeredCount,
+      });
+      if (error || !data) return { saved: false };
+      return data as { saved: boolean; status?: string };
+    } catch {
+      return { saved: false };
+    }
+  }
+
+  async logProctorEvent(
+    sessionId: string,
+    eventType: string,
+    detail: string = ''
+  ): Promise<{ logged: boolean; tab_switches?: number }> {
+    if (!this.client) return { logged: false };
+    try {
+      const { data, error } = await this.client.rpc('log_proctor_event', {
+        p_session_id: sessionId,
+        p_event_type: eventType,
+        p_detail: detail,
+      });
+      if (error || !data) return { logged: false };
+      return data as { logged: boolean; tab_switches?: number };
+    } catch {
+      return { logged: false };
+    }
+  }
+
   async submitExamViaRPC(
-    examId: string,
-    answers: Record<string | number, unknown>,
-    timeSpentSeconds: number,
-    tabSwitches: number = 0,
-    candidateName?: string,
-    candidateSbd?: string
+    sessionId: string,
+    answers?: Record<string | number, unknown>
   ): Promise<{
     success: boolean;
     data?: {
       submission_id: string;
+      session_id: string;
       exam_id: string;
-      score: number;
-      score100: number;
+      status: string;
+      score: number | null;
+      score100: number | null;
       total_questions: number;
-      correct_count: number;
-      accuracy: number;
-      rank_tier: string;
+      correct_count: number | null;
+      accuracy: number | null;
+      rank_tier: string | null;
       exp_earned: number;
       new_level?: number;
-      new_rank?: string;
       streak_days?: number;
       time_spent_seconds: number;
       tab_switches: number;
-      review_details?: any[];
+      review_details?: unknown[];
     };
     error?: string;
   }> {
@@ -331,12 +421,8 @@ export class SupabaseSyncService {
 
     try {
       const { data, error } = await this.client.rpc('submit_exam', {
-        p_exam_id: examId,
-        p_answers: answers,
-        p_time_spent: timeSpentSeconds,
-        p_tab_switches: tabSwitches,
-        p_candidate_name: candidateName || null,
-        p_candidate_sbd: candidateSbd || null,
+        p_session_id: sessionId,
+        p_answers: answers ?? null,
       });
 
       if (error) {
@@ -347,6 +433,19 @@ export class SupabaseSyncService {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       return { success: false, error: msg };
+    }
+  }
+
+  async forceSubmitSession(sessionId: string): Promise<{ success: boolean; error?: string }> {
+    if (!this.client) return { success: false, error: 'Supabase chưa kết nối.' };
+    try {
+      const { error } = await this.client.rpc('force_submit_session', {
+        p_session_id: sessionId,
+      });
+      if (error) return { success: false, error: error.message };
+      return { success: true };
+    } catch (err: unknown) {
+      return { success: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
 

@@ -31,6 +31,9 @@ export interface Question {
   passage?: string; // Reading comprehension passage for Split View
   subject?: string;
   difficulty?: 'easy' | 'medium' | 'hard';
+  points?: number;
+  chapter?: string;
+  cognitiveLevel?: 'NB' | 'TH' | 'VD' | 'VDC';
   imageUrl?: string; // Auto-cropped diagram or vector from document
   mediaUrl?: string; // Image pasted via Ctrl+V or attached
   codeSnippet?: {
@@ -50,6 +53,13 @@ export interface ExamMeta {
   createdAt: string;
   updatedAt: string;
   roomCode?: string;
+  mode?: 'practice' | 'official';
+  examModeStrict?: boolean;
+  classId?: string;
+  startAt?: string;
+  endAt?: string;
+  showResultMode?: 'immediate' | 'after_end' | 'never';
+  showAnswerMode?: 'immediate' | 'after_end' | 'never';
 }
 
 export interface Exam extends ExamMeta {
