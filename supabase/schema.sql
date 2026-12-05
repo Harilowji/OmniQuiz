@@ -1012,3 +1012,125 @@ DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
     AFTER INSERT ON auth.users
     FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+-- ============================================================================
+-- 15. CLASSES & CLASS_STUDENTS (AZOTA CLASSROOM ROSTER MANAGEMENT)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.classes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    teacher_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    academic_year TEXT DEFAULT '2026-2027',
+    class_code VARCHAR(12) UNIQUE NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_classes_teacher ON public.classes(teacher_id);
+CREATE INDEX IF NOT EXISTS idx_classes_code ON public.classes(class_code);
+
+CREATE TABLE IF NOT EXISTS public.class_students (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    class_id UUID NOT NULL REFERENCES public.classes(id) ON DELETE CASCADE,
+    full_name TEXT NOT NULL,
+    student_code TEXT,
+    linked_user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_class_students_class ON public.class_students(class_id);
+
+ALTER TABLE public.classes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.class_students ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Teachers manage their own classes" ON public.classes;
+CREATE POLICY "Teachers manage their own classes"
+ON public.classes FOR ALL USING (teacher_id = auth.uid());
+
+DROP POLICY IF EXISTS "Students can view classes by code or membership" ON public.classes;
+CREATE POLICY "Students can view classes by code or membership"
+ON public.classes FOR SELECT USING (true);
+
+DROP POLICY IF EXISTS "Teachers manage students in their classes" ON public.class_students;
+CREATE POLICY "Teachers manage students in their classes"
+ON public.class_students FOR ALL
+USING (EXISTS (
+    SELECT 1 FROM public.classes c WHERE c.id = class_students.class_id AND c.teacher_id = auth.uid()
+));
+
+DROP POLICY IF EXISTS "Students can view class roster to identify themselves" ON public.class_students;
+CREATE POLICY "Students can view class roster to identify themselves"
+ON public.class_students FOR SELECT USING (true);
+
+-- ============================================================================
+-- 16. HOMEWORKS & HOMEWORK_SUBMISSIONS + STORAGE BUCKET (homework-files)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.homeworks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    teacher_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    class_id UUID REFERENCES public.classes(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    attachment_url TEXT,
+    due_at TIMESTAMPTZ,
+    max_score NUMERIC(5,2) NOT NULL DEFAULT 10.0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_homeworks_teacher ON public.homeworks(teacher_id);
+CREATE INDEX IF NOT EXISTS idx_homeworks_class ON public.homeworks(class_id);
+
+CREATE TABLE IF NOT EXISTS public.homework_submissions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    homework_id UUID NOT NULL REFERENCES public.homeworks(id) ON DELETE CASCADE,
+    student_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    class_student_id UUID REFERENCES public.class_students(id) ON DELETE SET NULL,
+    student_name TEXT NOT NULL,
+    image_urls JSONB NOT NULL DEFAULT '[]'::jsonb,
+    graded_image_urls JSONB NOT NULL DEFAULT '[]'::jsonb,
+    score NUMERIC(5,2),
+    teacher_comment TEXT,
+    status TEXT NOT NULL DEFAULT 'submitted' CHECK (status IN ('submitted', 'graded', 'returned')),
+    submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    graded_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_hw_submissions_hw ON public.homework_submissions(homework_id);
+
+ALTER TABLE public.homeworks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.homework_submissions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Teachers manage their homeworks" ON public.homeworks;
+CREATE POLICY "Teachers manage their homeworks"
+ON public.homeworks FOR ALL USING (teacher_id = auth.uid());
+
+DROP POLICY IF EXISTS "Readable homeworks for students" ON public.homeworks;
+CREATE POLICY "Readable homeworks for students"
+ON public.homeworks FOR SELECT USING (true);
+
+DROP POLICY IF EXISTS "Students can submit homework" ON public.homework_submissions;
+CREATE POLICY "Students can submit homework"
+ON public.homework_submissions FOR INSERT WITH CHECK (auth.role() = 'authenticated' OR student_id IS NULL);
+
+DROP POLICY IF EXISTS "Students view own homework submissions" ON public.homework_submissions;
+CREATE POLICY "Students view own homework submissions"
+ON public.homework_submissions FOR SELECT USING (student_id = auth.uid() OR student_id IS NULL);
+
+DROP POLICY IF EXISTS "Teachers manage submissions of their homeworks" ON public.homework_submissions;
+CREATE POLICY "Teachers manage submissions of their homeworks"
+ON public.homework_submissions FOR ALL
+USING (EXISTS (
+    SELECT 1 FROM public.homeworks h WHERE h.id = homework_submissions.homework_id AND h.teacher_id = auth.uid()
+));
+
+-- Storage Bucket for Homework Attachments & Graded Canvases
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('homework-files', 'homework-files', true)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS "Public read homework-files" ON storage.objects;
+CREATE POLICY "Public read homework-files"
+ON storage.objects FOR SELECT USING (bucket_id = 'homework-files');
+
+DROP POLICY IF EXISTS "Authenticated upload homework-files" ON storage.objects;
+CREATE POLICY "Authenticated upload homework-files"
+ON storage.objects FOR INSERT WITH CHECK (bucket_id = 'homework-files');

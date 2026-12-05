@@ -13,6 +13,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 
 export interface ClassroomStudentState {
   studentId: string;
+  sessionId?: string;
   studentName: string;
   candidateSbd?: string;
   currentQuestion: number;
@@ -48,7 +49,55 @@ export class ClassroomManager {
   }
 
   /**
-   * Teacher Host joins and subscribes to Live Proctoring Room
+   * Hydrate live proctoring state from `exam_sessions` + `proctor_logs` (survives F5 refresh)
+   */
+  public async hydrateFromDatabase(roomCode: string): Promise<void> {
+    const client = supabaseSync.getClient();
+    if (!client) return;
+
+    try {
+      const { data: exam } = await client
+        .from('exams')
+        .select('id, total_questions')
+        .eq('room_code', roomCode)
+        .maybeSingle();
+
+      if (!exam?.id) return;
+
+      const { data: sessions } = await client
+        .from('exam_sessions')
+        .select('id, user_id, candidate_name, candidate_sbd, current_question, answered_count, tab_switches, status, updated_at, submitted_at')
+        .eq('exam_id', exam.id)
+        .order('updated_at', { ascending: false });
+
+      if (sessions) {
+        for (const sess of sessions) {
+          const id = (sess.user_id as string | null) || (sess.id as string);
+          const tabSwitches = Number(sess.tab_switches ?? 0);
+          const isDone = sess.status === 'submitted' || sess.status === 'force_submitted';
+          this.studentsMap.set(id, {
+            studentId: id,
+            sessionId: sess.id as string,
+            studentName: (sess.candidate_name as string | null) || 'Thí sinh',
+            candidateSbd: (sess.candidate_sbd as string | null) || undefined,
+            currentQuestion: Number(sess.current_question ?? 1),
+            totalQuestions: Number(exam.total_questions ?? 0),
+            answeredCount: Number(sess.answered_count ?? 0),
+            tabSwitches,
+            status: isDone ? 'submitted' : tabSwitches > 0 ? 'warning' : 'doing',
+            lastActive: Date.parse((sess.updated_at as string) || '') || Date.now(),
+            submittedAt: (sess.submitted_at as string | null) || undefined,
+          });
+        }
+        this.notifyUpdate();
+      }
+    } catch (err) {
+      console.warn('[ClassroomManager] Hydrate from DB warning:', err);
+    }
+  }
+
+  /**
+   * Teacher Host joins and subscribes to Live Proctoring Room (DB Hydrate + Postgres Changes + Broadcast)
    */
   public openHostDashboard(roomCode: string, onUpdate?: (students: ClassroomStudentState[]) => void): void {
     this.currentRoomCode = roomCode;
@@ -60,6 +109,8 @@ export class ClassroomManager {
       console.warn('[ClassroomManager] Running proctoring in standalone local simulation.');
       return;
     }
+
+    void this.hydrateFromDatabase(roomCode);
 
     if (this.currentChannel) {
       this.currentChannel.unsubscribe();
@@ -81,14 +132,49 @@ export class ClassroomManager {
           this.notifyUpdate();
         }
       })
-      .on('presence', { event: 'sync' }, () => {
-        // Can read presence state
-      })
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'exam_sessions' },
+        () => {
+          void this.hydrateFromDatabase(roomCode);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'proctor_logs' },
+        () => {
+          void this.hydrateFromDatabase(roomCode);
+        }
+      )
       .subscribe((status) => {
         console.log(`[Classroom Host] Proctoring channel status: ${status} on room ${roomCode}`);
       });
 
     this.currentChannel = channel;
+  }
+
+  /**
+   * Force submit a student's active session (Server RPC + Realtime Broadcast)
+   */
+  public async forceSubmitStudent(studentId: string, sessionId?: string): Promise<boolean> {
+    if (sessionId) {
+      await supabaseSync.forceSubmitSession(sessionId);
+    }
+    if (this.currentChannel) {
+      await this.currentChannel.send({
+        type: 'broadcast',
+        event: 'force_submit',
+        payload: { studentId, sessionId },
+      });
+    }
+    const existing = this.studentsMap.get(studentId);
+    if (existing) {
+      existing.status = 'submitted';
+      existing.submittedAt = new Date().toISOString();
+      this.studentsMap.set(studentId, existing);
+      this.notifyUpdate();
+    }
+    return true;
   }
 
   /**
@@ -245,7 +331,7 @@ export class ClassroomManager {
         <div style="text-align: center; color: #64748b; padding: 50px 0;">
           <div style="font-size: 2.5rem; margin-bottom: 10px;">⏳</div>
           <p>Chưa có học sinh nào kết nối vào phòng thi.</p>
-          <p style="font-size: 0.85rem; color: #475569;">Chia sẻ mã PIN <strong>${this.currentRoomCode || ''}</strong> hoặc quét mã QR để bắt đầu.</p>
+          <p style="font-size: 0.85rem; color: #475569;">Chia sẻ mã PIN <strong>${escapeHtml(this.currentRoomCode || '')}</strong> hoặc quét mã QR để bắt đầu.</p>
         </div>
       `;
       return;
@@ -289,12 +375,29 @@ export class ClassroomManager {
                     <div style="width: ${progressPercent}%; height: 100%; background: ${isWarning ? '#ef4444' : '#00f0ff'}; transition: width 0.3s ease;"></div>
                   </div>
                 </div>
+                ${
+                  s.status !== 'submitted'
+                    ? `<button type="button" class="btn-force-submit" data-student-id="${escapeHtml(s.studentId)}" data-session-id="${escapeHtml(s.sessionId || '')}" style="margin-top: 6px; background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.5); color: #fca5a5; border-radius: 8px; padding: 6px 10px; font-size: 0.78rem; font-weight: 700; cursor: pointer;">⏹️ Thu bài ngay</button>`
+                    : ''
+                }
               </div>
             `;
           })
           .join('')}
       </div>
     `;
+
+    container.querySelectorAll<HTMLButtonElement>('.btn-force-submit').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const studentId = btn.dataset.studentId || '';
+        const sessionId = btn.dataset.sessionId || undefined;
+        if (studentId) {
+          btn.disabled = true;
+          btn.textContent = 'Đang thu bài...';
+          void this.forceSubmitStudent(studentId, sessionId);
+        }
+      });
+    });
   }
 
   /**

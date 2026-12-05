@@ -20,10 +20,10 @@
 - [x] Phase 2 Gate (unit test trộn đề + giải mã + thang điểm GDPT 2018, `tsc`, `npm test`, `npm run build`, commit)
 
 ## PHASE 3: Quản lý lớp học, Giám sát Live bền vững & Chấm bài tự luận Canvas
-- [ ] Bảng `classes` & `class_students` + RLS + CRUD lớp & import `.xlsx`/`.csv` bằng `exceljs` trong `classroom-manager.ts`
-- [ ] Live Proctoring Dashboard bền vững (F5 khôi phục từ `exam_sessions`/`proctor_logs`, Realtime `postgres_changes`, nút Thu bài cưỡng bức `force_submit_session`)
-- [ ] Phân hệ Bài tập tự luận & Trình chấm ảnh Canvas (`homeworks`, `homework_submissions`, bucket `homework-files`, `homework-service.ts`, `homework-grading-canvas.ts`)
-- [ ] Phase 3 Gate (unit test Excel import, nén ảnh/trạng thái lớp, Undo/Redo/Rotate Canvas, `tsc`, `npm test`, `npm run build`, commit)
+- [x] Bảng `classes` & `class_students` + RLS + CRUD lớp & import `.xlsx`/`.csv` bằng `exceljs` trong `class-roster-service.ts`
+- [x] Live Proctoring Dashboard bền vững (F5 khôi phục từ `exam_sessions`/`proctor_logs`, Realtime `postgres_changes`, nút Thu bài cưỡng bức `force_submit_session`)
+- [x] Phân hệ Bài tập tự luận & Trình chấm ảnh Canvas (`homeworks`, `homework_submissions`, bucket `homework-files`, `homework-service.ts`, `homework-grading-canvas.ts`)
+- [x] Phase 3 Gate (unit test Excel import, nén ảnh/trạng thái lớp, Undo/Redo/Rotate Canvas, `tsc`, `npm test`, `npm run build`, commit)
 
 ## PHASE 4: Hợp nhất Azota Exam Studio, Ngân hàng đề & Báo cáo giáo viên
 - [ ] Hợp nhất `question-studio.ts` & `smart-review-editor.ts` thành `src/features/editor/azota-exam-studio.ts` (3 dạng GDPT 2018, `points`, `chapter`, `cognitive_level`)
