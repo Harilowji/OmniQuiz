@@ -1134,3 +1134,30 @@ ON storage.objects FOR SELECT USING (bucket_id = 'homework-files');
 DROP POLICY IF EXISTS "Authenticated upload homework-files" ON storage.objects;
 CREATE POLICY "Authenticated upload homework-files"
 ON storage.objects FOR INSERT WITH CHECK (bucket_id = 'homework-files');
+
+-- ============================================================================
+-- 17. QUESTION_BANK (TEACHER MATRIX REPOSITORY)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.question_bank (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    teacher_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    subject TEXT NOT NULL DEFAULT 'Tổng hợp',
+    chapter TEXT NOT NULL DEFAULT 'Chung',
+    cognitive_level TEXT NOT NULL DEFAULT 'NB' CHECK (cognitive_level IN ('NB', 'TH', 'VD', 'VDC')),
+    question_type TEXT NOT NULL DEFAULT 'multiple_choice' CHECK (question_type IN ('multiple_choice', 'true_false_group', 'short_answer')),
+    content TEXT NOT NULL,
+    options JSONB NOT NULL DEFAULT '[]'::jsonb,
+    correct_answer JSONB NOT NULL,
+    points NUMERIC(5,2) NOT NULL DEFAULT 0.25,
+    explanation TEXT,
+    media_url TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_question_bank_teacher ON public.question_bank(teacher_id, subject, chapter, cognitive_level);
+
+ALTER TABLE public.question_bank ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Teachers manage their own question bank" ON public.question_bank;
+CREATE POLICY "Teachers manage their own question bank"
+ON public.question_bank FOR ALL USING (teacher_id = auth.uid());

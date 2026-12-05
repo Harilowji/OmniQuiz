@@ -17,8 +17,40 @@ import {
   Tooltip,
   Legend,
 } from 'chart.js';
-import jsPDF from 'jspdf';
 import type { Exam, ExamAttempt, ExamAnalyticsReport, SubjectSkillMastery, QuestionTimeAnalysis } from '../../shared/types';
+import { escapeHtml } from '../../shared/security/sanitizer';
+import { scoreGdpt2018Question } from '../exam-engine/gdpt-scoring';
+
+export interface ClassSubmissionRecord {
+  candidateName: string;
+  candidateSbd?: string;
+  score: number;
+  correctCount: number;
+  totalQuestions: number;
+  timeSpentSeconds: number;
+  tabSwitches: number;
+  submittedAt: string;
+  answers: Record<string | number, unknown>;
+}
+
+export interface ClassProctorLogRecord {
+  candidateName: string;
+  eventType: string;
+  detail: string;
+  occurredAt: string;
+}
+
+export interface ScoreHistogramBin {
+  label: string;
+  count: number;
+}
+
+export interface MissedQuestionStat {
+  questionIndex: number;
+  questionText: string;
+  missCount: number;
+  missRatePercent: number;
+}
 
 // Register Chart.js components
 Chart.register(
@@ -230,91 +262,191 @@ export class AnalyticsService {
   }
 
   /**
-   * Export Result & Exam to Printable PDF Document
+   * Build Unicode Vietnamese + KaTeX Printable A4 Report HTML (replaces ASCII-stripped jsPDF)
+   */
+  public buildPrintableReportHtml(exam: Exam, report?: ExamAnalyticsReport): string {
+    const questionsHtml = (exam.questions || [])
+      .map((q, idx) => {
+        const optsHtml = (q.options || [])
+          .map((opt, oIdx) => {
+            const letter = String.fromCharCode(65 + oIdx);
+            const isAns = q.correctAnswer?.includes(oIdx);
+            return `<li style="margin: 3px 0; ${isAns ? 'font-weight:700; color:#15803d;' : ''}">${letter}. ${escapeHtml(opt)}${isAns ? ' ✓' : ''}</li>`;
+          })
+          .join('');
+        return `
+          <div style="margin-bottom: 14px; page-break-inside: avoid;">
+            <div style="font-weight: 700;">Câu ${idx + 1}: ${escapeHtml(q.text)}</div>
+            ${optsHtml ? `<ul style="list-style:none; padding-left: 14px; margin: 4px 0;">${optsHtml}</ul>` : ''}
+            ${q.shortAnswerKey ? `<div style="color:#15803d; font-size:0.9rem;">Đáp án: ${escapeHtml(q.shortAnswerKey)}</div>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+
+    const summaryHtml = report
+      ? `<div style="border:1px solid #cbd5e1; border-radius:8px; padding:12px 16px; margin-bottom:18px; background:#f8fafc;">
+           <strong>Kết quả:</strong> ${report.scorePercentage}/100 điểm • Đúng ${report.correctCount}/${report.totalQuestions} câu • Thời gian: ${Math.round(report.totalTimeSpentSeconds / 60)} phút • Vi phạm: ${report.violations.length}
+         </div>`
+      : '';
+
+    return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(exam.title)} - Báo cáo OmniQuiz</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <style>
+    @page { size: A4; margin: 16mm; }
+    body { font-family: 'Nunito', 'Segoe UI', Arial, sans-serif; color: #0f172a; line-height: 1.5; font-size: 11pt; }
+    h1 { font-size: 16pt; text-align: center; margin-bottom: 6px; }
+    .meta { text-align: center; color: #475569; margin-bottom: 16px; font-size: 10pt; }
+  </style>
+</head>
+<body>
+  <h1>PHIẾU BÀI THI & BÁO CÁO KẾT QUẢ</h1>
+  <div class="meta">Đề thi: <strong>${escapeHtml(exam.title)}</strong> | Môn: ${escapeHtml(exam.subject)} | Thời gian: ${exam.durationMinutes} phút</div>
+  ${summaryHtml}
+  <hr style="border:none; border-top:1px solid #cbd5e1; margin: 12px 0 18px;" />
+  ${questionsHtml}
+</body>
+</html>`;
+  }
+
+  /**
+   * Export Result & Exam to Printable Unicode PDF Document (Preserves Vietnamese accents & KaTeX)
    */
   public exportExamToPDF(exam: Exam, report?: ExamAnalyticsReport): void {
-    const doc = new jsPDF({
-      orientation: 'portrait',
-      unit: 'mm',
-      format: 'a4',
-    });
-
-    let y = 20;
-
-function toPdfSafeText(str: string): string {
-  if (!str) return '';
-  return str
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .replace(/[\r\n]+/g, ' ')
-    .trim();
-}
-
-    // Title Header
-    doc.setFontSize(18);
-    doc.text('OMNIQUIZ PRO - PHIEU BAI THI & BAO CAO KET QUA', 105, y, { align: 'center' });
-    y += 10;
-
-    doc.setFontSize(13);
-    doc.text(toPdfSafeText(`Ten de thi: ${exam.title}`), 20, y);
-    y += 7;
-
-    doc.setFontSize(10);
-    doc.text(toPdfSafeText(`Mon hoc: ${exam.subject} | Thoi gian: ${exam.durationMinutes} phut | Tong so cau: ${exam.totalQuestions}`), 20, y);
-    y += 10;
-
-    if (report) {
-      doc.setDrawColor(74, 155, 201);
-      doc.setFillColor(240, 248, 255);
-      doc.roundedRect(20, y, 170, 24, 3, 3, 'FD');
-
-      doc.setFontSize(11);
-      doc.text(toPdfSafeText(`Diem so: ${report.scorePercentage}/100`), 25, y + 8);
-      doc.text(toPdfSafeText(`So cau dung: ${report.correctCount} / ${report.totalQuestions}`), 25, y + 16);
-      doc.text(toPdfSafeText(`Thoi gian lam bai: ${Math.round(report.totalTimeSpentSeconds / 60)} phut`), 110, y + 8);
-      doc.text(toPdfSafeText(`So lan vi pham: ${report.violations.length}`), 110, y + 16);
-      y += 32;
-    }
-
-    doc.line(20, y, 190, y);
-    y += 8;
-
-    doc.setFontSize(12);
-    doc.text('DANH SACH CAU HOI VA DAP AN:', 20, y);
-    y += 8;
-
-    exam.questions.forEach((q, idx) => {
-      if (y > 270) {
-        doc.addPage();
-        y = 20;
+    const html = this.buildPrintableReportHtml(exam, report);
+    if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      const win = window.open('', '_blank', 'width=900,height=700');
+      if (win) {
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+        win.focus();
+        setTimeout(() => win.print(), 250);
       }
+    }
+  }
 
-      doc.setFontSize(10);
-      const firstLine = q.text.split('\n')[0] || '';
-      const qTitle = toPdfSafeText(`Cau ${idx + 1}: ${firstLine}`);
-      const splitTitle = doc.splitTextToSize(qTitle, 170);
-      doc.text(splitTitle, 20, y);
-      y += splitTitle.length * 5;
+  public computeScoreHistogram(scores10: number[]): ScoreHistogramBin[] {
+    const bins: ScoreHistogramBin[] = [
+      { label: '0 - <2', count: 0 },
+      { label: '2 - <4', count: 0 },
+      { label: '4 - <5', count: 0 },
+      { label: '5 - <6.5', count: 0 },
+      { label: '6.5 - <8', count: 0 },
+      { label: '8 - <9', count: 0 },
+      { label: '9 - 10', count: 0 },
+    ];
+    for (const s of scores10) {
+      if (s < 2) bins[0]!.count++;
+      else if (s < 4) bins[1]!.count++;
+      else if (s < 5) bins[2]!.count++;
+      else if (s < 6.5) bins[3]!.count++;
+      else if (s < 8) bins[4]!.count++;
+      else if (s < 9) bins[5]!.count++;
+      else bins[6]!.count++;
+    }
+    return bins;
+  }
 
-      q.options.forEach((opt, optIdx) => {
-        if (y > 275) {
-          doc.addPage();
-          y = 20;
-        }
-        const letter = String.fromCharCode(65 + optIdx);
-        const isAns = q.correctAnswer.includes(optIdx);
-        const optLine = toPdfSafeText(`  ${letter}. ${opt} ${isAns ? ' [DAP AN DUNG]' : ''}`);
-        doc.text(optLine, 22, y);
-        y += 5;
-      });
+  public computeTopMissedQuestions(
+    exam: Exam,
+    submissions: ClassSubmissionRecord[],
+    topN: number = 5
+  ): MissedQuestionStat[] {
+    if (submissions.length === 0) return [];
+    const stats = exam.questions.map((q, idx) => {
+      let missed = 0;
+      for (const sub of submissions) {
+        const ans = sub.answers[q.id] ?? sub.answers[idx] ?? sub.answers[q.index];
+        const graded = scoreGdpt2018Question(q, ans);
+        if (!graded.isFullyCorrect) missed++;
+      }
+      return {
+        questionIndex: idx + 1,
+        questionText: q.text,
+        missCount: missed,
+        missRatePercent: Math.round((missed / submissions.length) * 100),
+      };
+    });
+    return stats.sort((a, b) => b.missCount - a.missCount).slice(0, topN);
+  }
 
-      y += 4;
+  /**
+   * Build 3-sheet ExcelJS Workbook:
+   * 1. Bảng điểm tổng hợp
+   * 2. Chi tiết đúng/sai theo từng câu
+   * 3. Nhật ký giám sát & vi phạm
+   */
+  public async buildClassGradebookWorkbook(
+    exam: Exam,
+    submissions: ClassSubmissionRecord[],
+    proctorLogs: ClassProctorLogRecord[]
+  ) {
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'OmniQuiz PRO';
+
+    // Sheet 1: Summary
+    const s1 = wb.addWorksheet('1. Bảng điểm tổng hợp');
+    s1.addRow(['STT', 'Họ và tên', 'SBD', 'Điểm (thang 10)', 'Số câu đúng', 'Tổng câu', 'Thời gian (giây)', 'Vi phạm', 'Thời điểm nộp']);
+    submissions.forEach((sub, idx) => {
+      s1.addRow([
+        idx + 1,
+        sub.candidateName,
+        sub.candidateSbd || '--',
+        sub.score,
+        sub.correctCount,
+        sub.totalQuestions,
+        sub.timeSpentSeconds,
+        sub.tabSwitches,
+        sub.submittedAt,
+      ]);
     });
 
-    const safeFilename = toPdfSafeText(exam.title).replace(/\s+/g, '_') || 'OmniQuiz_Exam';
-    doc.save(`${safeFilename}_Bao_Cao.pdf`);
+    // Sheet 2: Per-question breakdown
+    const s2 = wb.addWorksheet('2. Chi tiết đúng-sai');
+    s2.addRow(['Họ và tên', 'SBD', ...exam.questions.map((_q, i) => `Câu ${i + 1}`)]);
+    submissions.forEach((sub) => {
+      const cells = exam.questions.map((q, i) => {
+        const ans = sub.answers[q.id] ?? sub.answers[i] ?? sub.answers[q.index];
+        const res = scoreGdpt2018Question(q, ans);
+        return res.isFullyCorrect ? 'Đúng' : `${res.earnedPoints}/${res.maxPoints}`;
+      });
+      s2.addRow([sub.candidateName, sub.candidateSbd || '--', ...cells]);
+    });
+
+    // Sheet 3: Proctoring Audit Logs
+    const s3 = wb.addWorksheet('3. Nhật ký giám sát');
+    s3.addRow(['STT', 'Thí sinh', 'Loại sự kiện', 'Chi tiết', 'Thời gian']);
+    proctorLogs.forEach((log, idx) => {
+      s3.addRow([idx + 1, log.candidateName, log.eventType, log.detail, log.occurredAt]);
+    });
+
+    return wb;
+  }
+
+  public async exportClassGradebookXlsx(
+    exam: Exam,
+    submissions: ClassSubmissionRecord[],
+    proctorLogs: ClassProctorLogRecord[]
+  ): Promise<void> {
+    const wb = await this.buildClassGradebookWorkbook(exam, submissions, proctorLogs);
+    const buffer = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${(exam.title || 'Bang_Diem').replace(/\s+/g, '_')}_Azota_3Sheets.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   }
 
   /**

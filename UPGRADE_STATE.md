@@ -26,8 +26,8 @@
 - [x] Phase 3 Gate (unit test Excel import, nén ảnh/trạng thái lớp, Undo/Redo/Rotate Canvas, `tsc`, `npm test`, `npm run build`, commit)
 
 ## PHASE 4: Hợp nhất Azota Exam Studio, Ngân hàng đề & Báo cáo giáo viên
-- [ ] Hợp nhất `question-studio.ts` & `smart-review-editor.ts` thành `src/features/editor/azota-exam-studio.ts` (3 dạng GDPT 2018, `points`, `chapter`, `cognitive_level`)
-- [ ] Ngân hàng câu hỏi (`question_bank`) & Sinh mã đề theo Ma trận (`src/features/bank/matrix-generator.ts`)
-- [ ] Báo cáo giáo viên Excel 3 sheet (`exceljs`), biểu đồ phổ điểm & câu sai nhiều nhất, xuất PDF chuẩn Unicode có dấu tiếng Việt
-- [ ] Tài liệu `supabase/MIGRATION_GUIDE.md`
-- [ ] Phase 4 Gate (`tsc`, `npm test`, `npm run build`, kiểm tra chunk size, commit)
+- [x] Hợp nhất `question-studio.ts` & `smart-review-editor.ts` thành `src/features/editor/azota-exam-studio.ts` (3 dạng GDPT 2018, `points`, `chapter`, `cognitive_level`)
+- [x] Ngân hàng câu hỏi (`question_bank`) & Sinh mã đề theo Ma trận (`src/features/bank/matrix-generator.ts`)
+- [x] Báo cáo giáo viên Excel 3 sheet (`exceljs`), biểu đồ phổ điểm & câu sai nhiều nhất, xuất PDF chuẩn Unicode có dấu tiếng Việt
+- [x] Tài liệu `supabase/MIGRATION_GUIDE.md`
+- [x] Phase 4 Gate (`tsc`, `npm test`, `npm run build`, kiểm tra chunk size, commit)
