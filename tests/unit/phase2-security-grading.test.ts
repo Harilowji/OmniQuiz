@@ -92,5 +92,13 @@ describe('Phase 2: Server Grading & Security Verification', () => {
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.log_proctor_event');
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.submit_exam');
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.force_submit_session');
+    expect(sql).toContain('CREATE OR REPLACE FUNCTION public.get_submission_detail');
+    expect(sql).toContain('SET search_path = public, extensions');
+    expect(sql).toContain('WITH (security_invoker = true)');
+    expect(sql).toContain('REVOKE ALL ON FUNCTION public.internal_grade_session');
+    expect(sql).toContain('REVOKE ALL ON FUNCTION public.internal_build_shuffled_options');
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS public.submission_reviews');
+    expect(sql).toContain('ALTER PUBLICATION supabase_realtime ADD TABLE public.exam_sessions, public.proctor_logs');
+    expect(sql).toContain('fk_exams_class_id');
   });
 });

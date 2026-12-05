@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles(role);
 CREATE INDEX IF NOT EXISTS idx_profiles_exp ON public.profiles(exp DESC);
 
-CREATE OR REPLACE VIEW public.user_profiles AS
+CREATE OR REPLACE VIEW public.user_profiles
+WITH (security_invoker = true) AS
 SELECT * FROM public.profiles;
 
 CREATE OR REPLACE FUNCTION public.guard_profile_sensitive_columns()
@@ -215,7 +216,6 @@ CREATE TABLE IF NOT EXISTS public.submissions (
     tab_switches INTEGER NOT NULL DEFAULT 0,
     exp_awarded INTEGER NOT NULL DEFAULT 0,
     rank_tier TEXT NOT NULL DEFAULT 'D',
-    review_details JSONB DEFAULT '[]'::jsonb,
     submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -224,6 +224,16 @@ ALTER TABLE public.submissions ADD COLUMN IF NOT EXISTS session_id UUID REFERENC
 CREATE INDEX IF NOT EXISTS idx_submissions_exam_id ON public.submissions(exam_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_user_id ON public.submissions(user_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_score ON public.submissions(exam_id, score DESC);
+
+-- Isolated Review Vault (Hides correct_answer & review_details until teacher/mode permits)
+CREATE TABLE IF NOT EXISTS public.submission_reviews (
+    submission_id UUID PRIMARY KEY REFERENCES public.submissions(id) ON DELETE CASCADE,
+    exam_id UUID NOT NULL REFERENCES public.exams(id) ON DELETE CASCADE,
+    review_details JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_submission_reviews_exam ON public.submission_reviews(exam_id);
 
 -- ============================================================================
 -- 7. ROW LEVEL SECURITY (RLS) POLICIES (IDEMPOTENT)
@@ -236,6 +246,7 @@ ALTER TABLE public.question_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.exam_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.proctor_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.submissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.submission_reviews ENABLE ROW LEVEL SECURITY;
 
 -- Profiles
 DROP POLICY IF EXISTS "Public profiles are viewable by everyone" ON public.profiles;
@@ -329,7 +340,18 @@ DROP POLICY IF EXISTS "Anyone can insert submission via client or RPC" ON public
 
 DROP POLICY IF EXISTS "Students can view their own submissions" ON public.submissions;
 CREATE POLICY "Students can view their own submissions"
-ON public.submissions FOR SELECT USING (user_id = auth.uid());
+ON public.submissions FOR SELECT
+USING (
+    user_id = auth.uid()
+    AND EXISTS (
+        SELECT 1 FROM public.exams e
+        WHERE e.id = submissions.exam_id
+          AND (
+              e.show_result_mode = 'immediate'
+              OR (e.show_result_mode = 'after_end' AND e.end_at IS NOT NULL AND NOW() >= e.end_at)
+          )
+    )
+);
 
 DROP POLICY IF EXISTS "Exam creators can view all submissions for their exams" ON public.submissions;
 CREATE POLICY "Exam creators can view all submissions for their exams"
@@ -337,6 +359,15 @@ ON public.submissions FOR SELECT
 USING (EXISTS (
     SELECT 1 FROM public.exams e
     WHERE e.id = submissions.exam_id
+    AND e.creator_id = auth.uid()
+));
+
+DROP POLICY IF EXISTS "Exam creators can view submission reviews" ON public.submission_reviews;
+CREATE POLICY "Exam creators can view submission reviews"
+ON public.submission_reviews FOR SELECT
+USING (EXISTS (
+    SELECT 1 FROM public.exams e
+    WHERE e.id = submission_reviews.exam_id
     AND e.creator_id = auth.uid()
 ));
 
@@ -349,6 +380,7 @@ CREATE OR REPLACE FUNCTION public.internal_build_shuffled_options(
 )
 RETURNS JSONB
 LANGUAGE plpgsql
+SET search_path = public, extensions
 AS $$
 DECLARE
     v_len INTEGER := COALESCE(jsonb_array_length(p_options), 0);
@@ -396,12 +428,13 @@ CREATE OR REPLACE FUNCTION public.start_exam(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
     v_exam RECORD;
     v_uid UUID := auth.uid();
     v_attempt_count INTEGER := 0;
+    v_is_allowed BOOLEAN := false;
     v_session RECORD;
     v_q RECORD;
     v_q_order JSONB := '[]'::jsonb;
@@ -415,6 +448,23 @@ BEGIN
     SELECT * INTO v_exam FROM public.exams WHERE id = p_exam_id;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Exam not found';
+    END IF;
+
+    IF NOT v_exam.is_public THEN
+        v_is_allowed := (v_uid IS NOT NULL AND v_uid = v_exam.creator_id);
+        IF NOT v_is_allowed AND v_exam.class_id IS NOT NULL THEN
+            SELECT EXISTS (
+                SELECT 1 FROM public.class_students cs
+                WHERE cs.class_id = v_exam.class_id
+                  AND (
+                      (v_uid IS NOT NULL AND cs.linked_user_id = v_uid)
+                      OR (p_class_student_id IS NOT NULL AND cs.id = p_class_student_id)
+                  )
+            ) INTO v_is_allowed;
+        END IF;
+        IF NOT v_is_allowed THEN
+            RAISE EXCEPTION 'Private exam: access denied';
+        END IF;
     END IF;
 
     IF v_exam.start_at IS NOT NULL AND NOW() < v_exam.start_at THEN
@@ -632,6 +682,10 @@ BEGIN
         RAISE EXCEPTION 'Exam session not found';
     END IF;
 
+    IF v_session.user_id IS NOT NULL AND auth.uid() IS DISTINCT FROM v_session.user_id THEN
+        RAISE EXCEPTION 'Unauthorized';
+    END IF;
+
     IF v_session.status <> 'in_progress' THEN
         RETURN jsonb_build_object('logged', false, 'tab_switches', v_session.tab_switches);
     END IF;
@@ -659,7 +713,7 @@ CREATE OR REPLACE FUNCTION public.internal_grade_session(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
     v_session RECORD;
@@ -694,6 +748,8 @@ DECLARE
     v_is_teacher BOOLEAN := false;
     v_new_level INTEGER := 1;
     v_new_streak INTEGER := 1;
+    v_new_total_exp INTEGER := 0;
+    v_existing_review JSONB := '[]'::jsonb;
 BEGIN
     SELECT * INTO v_session FROM public.exam_sessions WHERE id = p_session_id FOR UPDATE;
     IF NOT FOUND THEN
@@ -702,7 +758,17 @@ BEGIN
 
     SELECT * INTO v_exam FROM public.exams WHERE id = v_session.exam_id;
 
-    -- Idempotent return if already submitted
+    v_is_teacher := (auth.uid() IS NOT NULL AND auth.uid() = v_exam.creator_id);
+    v_can_show_result := v_is_teacher
+        OR v_exam.show_result_mode = 'immediate'
+        OR (v_exam.show_result_mode = 'after_end' AND v_exam.end_at IS NOT NULL AND NOW() >= v_exam.end_at);
+
+    v_can_show_answer := v_is_teacher
+        OR v_exam.mode = 'practice'
+        OR v_exam.show_answer_mode = 'immediate'
+        OR (v_exam.show_answer_mode = 'after_end' AND v_exam.end_at IS NOT NULL AND NOW() >= v_exam.end_at);
+
+    -- Idempotent return if already submitted (with full result/answer visibility guard)
     IF v_session.status <> 'in_progress' THEN
         SELECT id, score, total_questions, correct_count, time_spent_seconds, tab_switches, exp_awarded, rank_tier
         INTO v_q
@@ -711,19 +777,24 @@ BEGIN
         ORDER BY submitted_at DESC
         LIMIT 1;
         IF FOUND THEN
+            SELECT COALESCE(sr.review_details, '[]'::jsonb) INTO v_existing_review
+            FROM public.submission_reviews sr
+            WHERE sr.submission_id = v_q.id;
+
             RETURN jsonb_build_object(
                 'submission_id', v_q.id,
                 'session_id', p_session_id,
                 'exam_id', v_session.exam_id,
-                'score', v_q.score,
-                'score100', ROUND(v_q.score * 10.0, 1),
+                'status', v_session.status,
+                'score', CASE WHEN v_can_show_result THEN v_q.score ELSE NULL END,
+                'score100', CASE WHEN v_can_show_result THEN ROUND(v_q.score * 10.0, 1) ELSE NULL END,
                 'total_questions', v_q.total_questions,
-                'correct_count', v_q.correct_count,
+                'correct_count', CASE WHEN v_can_show_result THEN v_q.correct_count ELSE NULL END,
                 'time_spent_seconds', v_q.time_spent_seconds,
                 'tab_switches', v_q.tab_switches,
                 'exp_earned', v_q.exp_awarded,
-                'rank_tier', v_q.rank_tier,
-                'status', v_session.status
+                'rank_tier', CASE WHEN v_can_show_result THEN v_q.rank_tier ELSE NULL END,
+                'review_details', CASE WHEN v_can_show_answer THEN COALESCE(v_existing_review, '[]'::jsonb) ELSE '[]'::jsonb END
             );
         END IF;
     END IF;
@@ -837,7 +908,9 @@ BEGIN
             'question_type', v_q.question_type,
             'points_max', v_q_max_points,
             'points_awarded', v_q_earned,
+            'option_order', COALESCE(v_session.option_orders->(v_q.id::TEXT), '[]'::jsonb),
             'user_answer', v_user_ans_json,
+            'decoded_user_answer', CASE WHEN v_q.question_type = 'multiple_choice' THEN to_jsonb(COALESCE(v_decoded_indices, '{}')) ELSE v_user_ans_json END,
             'correct_answer', v_correct_key,
             'explanation', v_q.explanation
         );
@@ -872,12 +945,16 @@ BEGIN
     INSERT INTO public.submissions (
         session_id, exam_id, user_id, candidate_name, candidate_sbd,
         answers, score, total_questions, correct_count, time_spent_seconds,
-        tab_switches, exp_awarded, rank_tier, review_details
+        tab_switches, exp_awarded, rank_tier
     ) VALUES (
         p_session_id, v_session.exam_id, v_session.user_id, v_session.candidate_name, v_session.candidate_sbd,
         v_effective_answers, v_score, v_total_questions, v_correct_count, v_time_spent,
-        v_session.tab_switches, v_exp_earned, v_rank_tier, v_review_details
+        v_session.tab_switches, v_exp_earned, v_rank_tier
     ) RETURNING id INTO v_submission_id;
+
+    INSERT INTO public.submission_reviews (submission_id, exam_id, review_details)
+    VALUES (v_submission_id, v_session.exam_id, v_review_details)
+    ON CONFLICT (submission_id) DO UPDATE SET review_details = EXCLUDED.review_details;
 
     IF v_session.user_id IS NOT NULL THEN
         PERFORM set_config('app.bypass_profile_guard', 'true', true);
@@ -887,7 +964,13 @@ BEGIN
             level = GREATEST(1, FLOOR((profiles.exp + v_exp_earned) / 150) + 1),
             total_answered = profiles.total_answered + v_total_questions,
             total_correct = profiles.total_correct + v_correct_count,
-            rank_tier = v_rank_tier,
+            rank_tier = CASE
+                WHEN (profiles.exp + v_exp_earned) >= 5000 THEN 'S'
+                WHEN (profiles.exp + v_exp_earned) >= 2500 THEN 'A'
+                WHEN (profiles.exp + v_exp_earned) >= 1000 THEN 'B'
+                WHEN (profiles.exp + v_exp_earned) >= 300 THEN 'C'
+                ELSE 'D'
+            END,
             streak_days = CASE
                 WHEN profiles.last_active_date = CURRENT_DATE THEN profiles.streak_days
                 WHEN profiles.last_active_date = CURRENT_DATE - INTERVAL '1 day' THEN profiles.streak_days + 1
@@ -898,16 +981,6 @@ BEGIN
         WHERE profiles.id = v_session.user_id
         RETURNING level, streak_days INTO v_new_level, v_new_streak;
     END IF;
-
-    v_is_teacher := (auth.uid() IS NOT NULL AND auth.uid() = v_exam.creator_id);
-    v_can_show_result := v_is_teacher
-        OR v_exam.show_result_mode = 'immediate'
-        OR (v_exam.show_result_mode = 'after_end' AND v_exam.end_at IS NOT NULL AND NOW() >= v_exam.end_at);
-
-    v_can_show_answer := v_is_teacher
-        OR v_exam.mode = 'practice'
-        OR v_exam.show_answer_mode = 'immediate'
-        OR (v_exam.show_answer_mode = 'after_end' AND v_exam.end_at IS NOT NULL AND NOW() >= v_exam.end_at);
 
     RETURN jsonb_build_object(
         'submission_id', v_submission_id,
@@ -982,6 +1055,66 @@ BEGIN
 END;
 $$;
 
+-- Revoke direct client execution of internal helpers
+REVOKE ALL ON FUNCTION public.internal_grade_session(UUID, JSONB, TEXT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.internal_build_shuffled_options(JSONB, BOOLEAN) FROM PUBLIC, anon, authenticated;
+
+-- Secured RPC: get_submission_detail (respects show_result_mode & show_answer_mode)
+CREATE OR REPLACE FUNCTION public.get_submission_detail(p_submission_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_sub RECORD;
+    v_exam RECORD;
+    v_review JSONB := '[]'::jsonb;
+    v_is_teacher BOOLEAN := false;
+    v_can_show_result BOOLEAN := false;
+    v_can_show_answer BOOLEAN := false;
+BEGIN
+    SELECT * INTO v_sub FROM public.submissions WHERE id = p_submission_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Submission not found';
+    END IF;
+
+    SELECT * INTO v_exam FROM public.exams WHERE id = v_sub.exam_id;
+    v_is_teacher := (auth.uid() IS NOT NULL AND auth.uid() = v_exam.creator_id);
+
+    IF NOT v_is_teacher AND (auth.uid() IS NULL OR v_sub.user_id IS DISTINCT FROM auth.uid()) THEN
+        RAISE EXCEPTION 'Unauthorized submission access';
+    END IF;
+
+    v_can_show_result := v_is_teacher
+        OR v_exam.show_result_mode = 'immediate'
+        OR (v_exam.show_result_mode = 'after_end' AND v_exam.end_at IS NOT NULL AND NOW() >= v_exam.end_at);
+
+    v_can_show_answer := v_is_teacher
+        OR v_exam.mode = 'practice'
+        OR v_exam.show_answer_mode = 'immediate'
+        OR (v_exam.show_answer_mode = 'after_end' AND v_exam.end_at IS NOT NULL AND NOW() >= v_exam.end_at);
+
+    IF v_can_show_answer THEN
+        SELECT COALESCE(sr.review_details, '[]'::jsonb) INTO v_review
+        FROM public.submission_reviews sr
+        WHERE sr.submission_id = p_submission_id;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'submission_id', v_sub.id,
+        'exam_id', v_sub.exam_id,
+        'score', CASE WHEN v_can_show_result THEN v_sub.score ELSE NULL END,
+        'correct_count', CASE WHEN v_can_show_result THEN v_sub.correct_count ELSE NULL END,
+        'total_questions', v_sub.total_questions,
+        'time_spent_seconds', v_sub.time_spent_seconds,
+        'tab_switches', v_sub.tab_switches,
+        'submitted_at', v_sub.submitted_at,
+        'review_details', COALESCE(v_review, '[]'::jsonb)
+    );
+END;
+$$;
+
 -- ============================================================================
 -- 14. TRIGGER: Automatic Profile Creation on User Signup
 -- ============================================================================
@@ -989,19 +1122,37 @@ CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
+DECLARE
+    v_base_username TEXT;
+    v_final_username TEXT;
+    v_safe_role TEXT;
 BEGIN
+    v_base_username := COALESCE(
+        NULLIF(TRIM(NEW.raw_user_meta_data->>'full_name'), ''),
+        NULLIF(TRIM(NEW.raw_user_meta_data->>'username'), ''),
+        NULLIF(split_part(COALESCE(NEW.email, ''), '@', 1), ''),
+        'user'
+    );
+
+    IF EXISTS (SELECT 1 FROM public.profiles WHERE username = v_base_username) THEN
+        v_final_username := v_base_username || '_' || substr(NEW.id::text, 1, 6);
+    ELSE
+        v_final_username := v_base_username;
+    END IF;
+
+    v_safe_role := CASE
+        WHEN NEW.raw_user_meta_data->>'role' = 'teacher' THEN 'teacher'
+        ELSE 'student'
+    END;
+
     INSERT INTO public.profiles (id, username, avatar_url, role)
     VALUES (
         NEW.id,
-        COALESCE(
-            NEW.raw_user_meta_data->>'full_name',
-            NEW.raw_user_meta_data->>'username',
-            split_part(NEW.email, '@', 1)
-        ),
+        v_final_username,
         COALESCE(NEW.raw_user_meta_data->>'avatar_url', 'assets/avatars/default.png'),
-        COALESCE(NEW.raw_user_meta_data->>'role', 'student')
+        v_safe_role
     )
     ON CONFLICT (id) DO NOTHING;
     RETURN NEW;
@@ -1109,11 +1260,18 @@ ON public.homeworks FOR SELECT USING (true);
 
 DROP POLICY IF EXISTS "Students can submit homework" ON public.homework_submissions;
 CREATE POLICY "Students can submit homework"
-ON public.homework_submissions FOR INSERT WITH CHECK (auth.role() = 'authenticated' OR student_id IS NULL);
+ON public.homework_submissions FOR INSERT
+WITH CHECK (
+    auth.role() = 'authenticated'
+    AND score IS NULL
+    AND status = 'submitted'
+    AND graded_image_urls = '[]'::jsonb
+    AND (student_id = auth.uid() OR student_id IS NULL)
+);
 
 DROP POLICY IF EXISTS "Students view own homework submissions" ON public.homework_submissions;
 CREATE POLICY "Students view own homework submissions"
-ON public.homework_submissions FOR SELECT USING (student_id = auth.uid() OR student_id IS NULL);
+ON public.homework_submissions FOR SELECT USING (student_id = auth.uid());
 
 DROP POLICY IF EXISTS "Teachers manage submissions of their homeworks" ON public.homework_submissions;
 CREATE POLICY "Teachers manage submissions of their homeworks"
@@ -1133,7 +1291,24 @@ ON storage.objects FOR SELECT USING (bucket_id = 'homework-files');
 
 DROP POLICY IF EXISTS "Authenticated upload homework-files" ON storage.objects;
 CREATE POLICY "Authenticated upload homework-files"
-ON storage.objects FOR INSERT WITH CHECK (bucket_id = 'homework-files');
+ON storage.objects FOR INSERT
+WITH CHECK (bucket_id = 'homework-files' AND auth.role() = 'authenticated');
+
+DROP POLICY IF EXISTS "Teachers update homework-files" ON storage.objects;
+CREATE POLICY "Teachers update homework-files"
+ON storage.objects FOR UPDATE
+USING (
+    bucket_id = 'homework-files'
+    AND EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.role IN ('teacher', 'admin'))
+);
+
+DROP POLICY IF EXISTS "Teachers delete homework-files" ON storage.objects;
+CREATE POLICY "Teachers delete homework-files"
+ON storage.objects FOR DELETE
+USING (
+    bucket_id = 'homework-files'
+    AND EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.role IN ('teacher', 'admin'))
+);
 
 -- ============================================================================
 -- 17. QUESTION_BANK (TEACHER MATRIX REPOSITORY)
@@ -1161,3 +1336,26 @@ ALTER TABLE public.question_bank ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Teachers manage their own question bank" ON public.question_bank;
 CREATE POLICY "Teachers manage their own question bank"
 ON public.question_bank FOR ALL USING (teacher_id = auth.uid());
+
+-- ============================================================================
+-- 18. IDEMPOTENT FOREIGN KEY & REALTIME PUBLICATION ACTIVATION
+-- ============================================================================
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'fk_exams_class_id'
+    ) THEN
+        ALTER TABLE public.exams
+            ADD CONSTRAINT fk_exams_class_id
+            FOREIGN KEY (class_id) REFERENCES public.classes(id) ON DELETE SET NULL;
+    END IF;
+END $$;
+
+DO $$
+BEGIN
+    BEGIN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.exam_sessions, public.proctor_logs;
+    EXCEPTION
+        WHEN duplicate_object THEN NULL;
+    END;
+END $$;

@@ -449,6 +449,44 @@ export class SupabaseSyncService {
     }
   }
 
+  async getSubmissionDetail(submissionId: string): Promise<{
+    success: boolean;
+    data?: {
+      submission_id: string;
+      exam_id: string;
+      score: number | null;
+      correct_count: number | null;
+      total_questions: number;
+      time_spent_seconds: number;
+      tab_switches: number;
+      submitted_at: string;
+      review_details: Array<{
+        question_id: string;
+        order_index: number;
+        question_type: string;
+        points_max: number;
+        points_awarded: number;
+        option_order?: number[];
+        user_answer: unknown;
+        decoded_user_answer?: unknown;
+        correct_answer: unknown;
+        explanation?: string;
+      }>;
+    };
+    error?: string;
+  }> {
+    if (!this.client) return { success: false, error: 'Supabase chưa kết nối.' };
+    try {
+      const { data, error } = await this.client.rpc('get_submission_detail', {
+        p_submission_id: submissionId,
+      });
+      if (error) return { success: false, error: error.message };
+      return { success: true, data };
+    } catch (err: unknown) {
+      return { success: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   /**
    * Upsert question secret keys (Teacher / Creator only)
    */
