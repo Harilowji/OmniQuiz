@@ -61,17 +61,17 @@ describe('Phase 5.0: Question Studio & Azota Key Importer Unit Tests', () => {
 });
 
 describe('Phase 5.0: 6-Digit PIN Room Lookup Unit Tests', () => {
-  it('correctly finds all 9 sample exams by their assigned 6-digit PIN', () => {
+  it('correctly finds all 9 sample exams by their assigned 6-digit PIN', async () => {
     for (const [subjKey, pin] of Object.entries(SAMPLE_PIN_MAP)) {
-      const exam = findSampleExamByPin(pin);
+      const exam = await findSampleExamByPin(pin);
       expect(exam).toBeDefined();
       expect(exam?.id).toContain(subjKey);
       expect(exam?.roomCode).toBe(pin);
     }
   });
 
-  it('returns undefined for non-existent PIN', () => {
-    const notFound = findSampleExamByPin('999999');
+  it('returns undefined for non-existent PIN', async () => {
+    const notFound = await findSampleExamByPin('999999');
     expect(notFound).toBeUndefined();
   });
 });

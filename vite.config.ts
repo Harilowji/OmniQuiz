@@ -108,6 +108,13 @@ export default defineConfig({
           if (id.includes('node_modules/katex')) return 'katex';
           if (id.includes('node_modules/@supabase')) return 'supabase';
           if (id.includes('node_modules/chart.js')) return 'chart';
+          if (id.includes('node_modules/dompurify')) return 'dompurify';
+          if (id.includes('node_modules/lucide')) return 'lucide';
+          if (id.includes('node_modules/jspdf')) return 'jspdf';
+          if (id.includes('node_modules/jszip')) return 'jszip';
+          if (id.includes('node_modules/exceljs')) return 'exceljs';
+          if (id.includes('node_modules/konva')) return 'konva';
+          if (id.includes('node_modules/qrcode')) return 'qrcode';
         },
       },
     },

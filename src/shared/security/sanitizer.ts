@@ -44,24 +44,24 @@ function initPurifier(): PurifierType {
     return DOMPurify(window as unknown as Window & typeof globalThis) as unknown as PurifierType;
   }
 
-  // Node.js test environment: fallback using JSDOM
+  // Node.js test environment: load jsdom dynamically without bundling it into browser assets
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { JSDOM } = require('jsdom');
-    const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
-    return DOMPurify(dom.window as unknown as Window & typeof globalThis) as unknown as PurifierType;
-  } catch {
-    // Basic regex sanitizer fallback if jsdom is not loaded
-    return {
-      sanitize: (dirty: string): string => {
-        return dirty
-          .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-          .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
-          .replace(/on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-          .replace(/javascript\s*:[^"'\s>]+/gi, '');
-      },
-    };
-  }
+    if (typeof process !== 'undefined' && process.versions?.node) {
+      const dynamicRequire = Function('return require')() as (id: string) => { JSDOM: new (html: string) => { window: unknown } };
+      const { JSDOM } = dynamicRequire('jsdom');
+      const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
+      return DOMPurify(dom.window as unknown as Window & typeof globalThis) as unknown as PurifierType;
+    }
+  } catch {}
+  return {
+    sanitize: (dirty: string): string => {
+      return dirty
+        .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+        .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
+        .replace(/on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+        .replace(/javascript\s*:[^"'\s>]+/gi, '');
+    },
+  };
 }
 
 let purifierInstance: PurifierType | null = null;
@@ -76,4 +76,17 @@ export function sanitizeHtml(dirtyHtml: string): string {
     purifierInstance = initPurifier();
   }
   return purifierInstance.sanitize(dirtyHtml, SANITIZE_CONFIG);
+}
+
+/**
+ * Escapes untrusted plain text for safe interpolation into HTML templates.
+ */
+export function escapeHtml(raw: string | undefined | null): string {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }

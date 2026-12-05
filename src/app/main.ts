@@ -4,38 +4,24 @@
  * Realtime Multiplayer, Document Parser Worker, and Analytics Engine.
  */
 
-import confetti from 'canvas-confetti';
 import { localDB } from '../shared/db/dexie-db';
-import { getPreloadedSampleExams, findSampleExamByPin } from '../shared/sample-banks';
-import type { Exam, Question, StudyMode, ExamAttempt, ExamAnalyticsReport } from '../shared/types';
+import { getPreloadedSampleExams, findSampleExamByPin, getSampleExamByKey } from '../shared/sample-banks';
+import type { Exam, Question, StudyMode, ExamAttempt, ExamAnalyticsReport, BossConfig } from '../shared/types';
 import { examStateMachine } from '../features/exam-engine/exam-state-machine';
 import { questionNavigator } from '../features/exam-engine/question-navigator';
 import { proctoringService } from '../features/proctoring/proctoring-service';
-import { documentParserService } from '../features/parser/document-parser';
-import { smartReviewEditor } from '../features/parser/smart-review-editor';
-import { questionStudio } from '../features/editor/question-studio';
 import { aiSenseiDrawer } from '../features/ai-tutor/ai-sensei-drawer';
 import { lobbyView } from '../features/lobby/lobby-view';
 import { examView } from '../features/study-modes/exam/exam-view';
 import { practiceView } from '../features/study-modes/practice/practice-view';
-import { flashcardView } from '../features/study-modes/flashcard/flashcard-view';
 import { multiplayerRoomService } from '../features/multiplayer/room-service';
-import { analyticsService } from '../features/analytics/analytics-service';
 import { themeManager } from '../features/theme/theme-manager';
 import { shuffleExam } from '../features/exam-engine/exam-shuffle';
 import { errorTracker } from '../shared/telemetry/error-tracker';
-import { downloadScoreCard } from '../features/analytics/score-card-generator';
 import { animeMascot } from '../features/mascot/anime-mascot';
 import { guildCardManager } from '../features/gamification/guild-card';
-import { classroomManager } from '../features/classroom/classroom-manager';
 import { offlineSyncQueue } from '../shared/db/offline-queue';
-import { bossRaidEngine } from '../features/arena/boss-raid-engine';
-import { visionExamImporter } from '../features/editor/vision-exam-importer';
-import { shareExamLinkService } from '../features/classroom/share-exam-link';
-import { analyticsDashboard } from '../features/analytics/analytics-dashboard';
 import { soundEngine } from '../shared/audio/sound-engine';
-import type { BossConfig } from '../shared/types';
-import { getSampleExamByKey } from '../shared/sample-banks';
 
 export class OmniQuizApp {
   private currentExam: Exam | null = null;
@@ -46,6 +32,8 @@ export class OmniQuizApp {
   private lastSubmittedAttempt: ExamAttempt | null = null;
   private isReviewMode: boolean = false;
   private selectedBoss: BossConfig | null = null;
+  private bossRaidMod: typeof import('../features/arena/boss-raid-engine').bossRaidEngine | null = null;
+  private questionStudioMod: typeof import('../features/editor/question-studio').questionStudio | null = null;
 
   public async bootstrap(): Promise<void> {
     console.log('🚀 [OmniQuiz PRO 2.5] Initializing Enterprise EdTech Architecture...');
@@ -105,6 +93,7 @@ export class OmniQuizApp {
 
       if (shareData) {
         console.log('[OmniQuiz] Auto-detected shared exam in URL, unpacking...');
+        const { shareExamLinkService } = await import('../features/classroom/share-exam-link');
         const decoded = await shareExamLinkService.decodeShareableExam(shareData);
         if (decoded && decoded.questions && decoded.questions.length > 0) {
           await localDB.saveExam(decoded);
@@ -128,7 +117,7 @@ export class OmniQuizApp {
   private async seedInitialDatabases(): Promise<void> {
     const existing = await localDB.getAllExams();
     if (existing.length === 0) {
-      const sampleExams = getPreloadedSampleExams();
+      const sampleExams = await getPreloadedSampleExams();
       for (const exam of sampleExams) {
         await localDB.saveExam(exam);
       }
@@ -163,7 +152,7 @@ export class OmniQuizApp {
     if (match) {
       this.openExamSetupModal(match);
     } else {
-      const samples = getPreloadedSampleExams();
+      const samples = await getPreloadedSampleExams();
       const fallback =
         samples.find((s) => s.id.toLowerCase().includes(subjectId.toLowerCase())) || samples[0];
       if (fallback) {
@@ -185,6 +174,7 @@ export class OmniQuizApp {
       if (loadingNum) loadingNum.textContent = '0%';
       if (loadingStep) loadingStep.textContent = 'Đang đọc và phân tích tệp tin...';
 
+      const { documentParserService } = await import('../features/parser/document-parser');
       const report = await documentParserService.parseFileWithReport(file, undefined, (pct, status) => {
         if (loadingStep) loadingStep.textContent = status;
         if (loadingBar) loadingBar.style.width = `${pct}%`;
@@ -198,6 +188,7 @@ export class OmniQuizApp {
       if (loadingModal) loadingModal.style.display = 'none';
 
       // Open Azota-style Smart Review & Split-Screen Editor
+      const { smartReviewEditor } = await import('../features/parser/smart-review-editor');
       smartReviewEditor.open(report, async (verifiedExam) => {
         await localDB.saveExam(verifiedExam);
         this.openExamSetupModal(verifiedExam);
@@ -230,7 +221,7 @@ export class OmniQuizApp {
 
       // 2. Check built-in sample banks (9 standard exams: 101201..109209)
       if (!matchedExam) {
-        matchedExam = findSampleExamByPin(cleanPin);
+        matchedExam = await findSampleExamByPin(cleanPin);
       }
 
       // If found locally or in sample banks, join directly!
@@ -433,7 +424,7 @@ export class OmniQuizApp {
     proctoringService.stopProctoring();
     questionNavigator.destroy();
     examStateMachine.reset();
-    bossRaidEngine.endRaid();
+    this.bossRaidMod?.endRaid();
     this.selectedBoss = null;
     this.currentExam = null;
     this.pendingExam = null;
@@ -532,7 +523,7 @@ export class OmniQuizApp {
   /**
    * Load and render selected exam
    */
-  public loadExam(exam: Exam, recoveredAttempt?: ExamAttempt): void {
+  public async loadExam(exam: Exam, recoveredAttempt?: ExamAttempt): Promise<void> {
     if (!exam || !exam.questions || exam.questions.length === 0) {
       alert('Đề thi không có câu hỏi hợp lệ!');
       return;
@@ -581,13 +572,13 @@ export class OmniQuizApp {
 
     document.body.classList.add('quiz-active');
 
-    this.startStudySession(recoveredAttempt);
+    await this.startStudySession(recoveredAttempt);
   }
 
   /**
    * Start study session according to currentMode (Exam, Practice, Flashcard)
    */
-  private startStudySession(recoveredAttempt?: ExamAttempt): void {
+  private async startStudySession(recoveredAttempt?: ExamAttempt): Promise<void> {
     if (!this.currentExam) return;
 
     const examContainer = document.getElementById('exam-container');
@@ -618,7 +609,7 @@ export class OmniQuizApp {
           this.updateQuestionPalette(qIdx);
           this.updateHeaderProgress();
 
-          if (this.currentMode === 'boss_raid' && bossRaidEngine.isActive()) {
+          if (this.currentMode === 'boss_raid' && this.bossRaidMod?.isActive()) {
             const attempt = examStateMachine.getAttempt();
             const answers = attempt?.answers[qIdx] || [];
             const question = this.currentExam?.questions[qIdx];
@@ -626,7 +617,7 @@ export class OmniQuizApp {
               const correct = question.correctAnswer || [];
               const isCorrect =
                 answers.length === correct.length && answers.every((a) => correct.includes(a));
-              bossRaidEngine.handleAnswerFeedback(isCorrect);
+              this.bossRaidMod.handleAnswerFeedback(isCorrect);
             }
           }
         },
@@ -645,6 +636,8 @@ export class OmniQuizApp {
       const targetId = examContainer ? examContainer.id : 'exam-container';
       examView.init(this.currentExam, targetId);
       proctoringService.stopProctoring();
+      const { bossRaidEngine } = await import('../features/arena/boss-raid-engine');
+      this.bossRaidMod = bossRaidEngine;
       const boss = this.selectedBoss || bossRaidEngine.getBossById('calculus_demon');
       bossRaidEngine.initRaid(boss, this.currentExam);
     } else if (this.currentMode === 'practice') {
@@ -653,6 +646,7 @@ export class OmniQuizApp {
       proctoringService.stopProctoring();
     } else if (this.currentMode === 'flashcard') {
       const targetId = flashcardDeck ? flashcardDeck.id : 'flashcard-deck-container';
+      const { flashcardView } = await import('../features/study-modes/flashcard/flashcard-view');
       flashcardView.init(this.currentExam, targetId);
       proctoringService.stopProctoring();
     }
@@ -888,16 +882,18 @@ export class OmniQuizApp {
   /**
    * Handle Exam Submitted -> Show Results & Analytics
    */
-  private handleExamSubmitted(attempt: ExamAttempt): void {
+  private async handleExamSubmitted(attempt: ExamAttempt): Promise<void> {
     proctoringService.stopProctoring();
     this.lastSubmittedAttempt = attempt;
     soundEngine.playVictory();
 
     if (!this.currentExam) return;
+    const { analyticsService } = await import('../features/analytics/analytics-service');
     const report = analyticsService.generateReport(this.currentExam, attempt);
 
     // Trigger celebration confetti if score >= 80%
     if (report.scorePercentage >= 80) {
+      const { default: confetti } = await import('canvas-confetti');
       confetti({
         particleCount: 120,
         spread: 80,
@@ -920,8 +916,8 @@ export class OmniQuizApp {
     }
 
     // Boss Raid Arena evaluation
-    if (bossRaidEngine.isActive()) {
-      const raidResult = bossRaidEngine.finalizeRaid(report.scorePercentage);
+    if (this.bossRaidMod?.isActive()) {
+      const raidResult = this.bossRaidMod.finalizeRaid(report.scorePercentage);
       if (raidResult) {
         const bossSummaryEl = document.getElementById('modal-boss-raid-summary');
         if (bossSummaryEl) {
@@ -948,7 +944,7 @@ export class OmniQuizApp {
           }
         }
       }
-      bossRaidEngine.endRaid();
+      this.bossRaidMod.endRaid();
     } else {
       const bossSummaryEl = document.getElementById('modal-boss-raid-summary');
       if (bossSummaryEl) {
@@ -1026,13 +1022,17 @@ export class OmniQuizApp {
     // Render Radar Chart
     const radarCanvas = document.getElementById('radar-canvas') as HTMLCanvasElement | null;
     if (radarCanvas) {
-      analyticsService.renderRadarChart(radarCanvas, report.subjectRadar);
+      void import('../features/analytics/analytics-service').then(({ analyticsService }) => {
+        analyticsService.renderRadarChart(radarCanvas, report.subjectRadar);
+      });
     }
 
     // Render Time Distribution Chart
     const timeCanvas = document.getElementById('time-dist-canvas') as HTMLCanvasElement | null;
     if (timeCanvas) {
-      analyticsService.renderTimeDistributionChart(timeCanvas, report.timeDistribution);
+      void import('../features/analytics/analytics-service').then(({ analyticsService }) => {
+        analyticsService.renderTimeDistributionChart(timeCanvas, report.timeDistribution);
+      });
     }
 
     modal.style.display = 'flex';
@@ -1057,8 +1057,11 @@ export class OmniQuizApp {
         }
 
         if (mode === 'boss_raid' && !this.selectedBoss) {
-          bossRaidEngine.openBossRaidModal((boss) => {
-            this.selectedBoss = boss;
+          void import('../features/arena/boss-raid-engine').then(({ bossRaidEngine }) => {
+            this.bossRaidMod = bossRaidEngine;
+            bossRaidEngine.openBossRaidModal((boss) => {
+              this.selectedBoss = boss;
+            });
           });
         }
       });
@@ -1101,12 +1104,15 @@ export class OmniQuizApp {
         const preparedExam = shuffleExam(this.pendingExam, shuffleQuestions, shuffleOptions);
 
         if (this.currentMode === 'boss_raid' && !this.selectedBoss) {
-          bossRaidEngine.openBossRaidModal((boss) => {
-            this.selectedBoss = boss;
-            this.loadExam(preparedExam);
+          void import('../features/arena/boss-raid-engine').then(({ bossRaidEngine }) => {
+            this.bossRaidMod = bossRaidEngine;
+            bossRaidEngine.openBossRaidModal((boss) => {
+              this.selectedBoss = boss;
+              void this.loadExam(preparedExam);
+            });
           });
         } else {
-          this.loadExam(preparedExam);
+          void this.loadExam(preparedExam);
         }
       }
     });
@@ -1353,7 +1359,7 @@ export class OmniQuizApp {
         const toolsModal = document.getElementById('tools-modal');
         if (toolsModal) toolsModal.style.display = 'none';
         aiSenseiDrawer.close();
-        questionStudio.close();
+        this.questionStudioMod?.close();
       }
     });
 
@@ -1373,21 +1379,23 @@ export class OmniQuizApp {
     });
 
     // Export PDF Buttons
-    const exportPdfHandler = (): void => {
+    const exportPdfHandler = async (): Promise<void> => {
       if (this.currentExam) {
         const attempt = examStateMachine.getAttempt() || this.lastSubmittedAttempt;
+        const { analyticsService } = await import('../features/analytics/analytics-service');
         const report = attempt ? analyticsService.generateReport(this.currentExam, attempt) : undefined;
         analyticsService.exportExamToPDF(this.currentExam, report);
       }
     };
-    document.getElementById('btn-export-pdf')?.addEventListener('click', exportPdfHandler);
-    document.getElementById('txt-modal-export')?.addEventListener('click', exportPdfHandler);
+    document.getElementById('btn-export-pdf')?.addEventListener('click', () => void exportPdfHandler());
+    document.getElementById('txt-modal-export')?.addEventListener('click', () => void exportPdfHandler());
 
     // Export CSV Gradebook
-    document.getElementById('btn-export-csv')?.addEventListener('click', () => {
+    document.getElementById('btn-export-csv')?.addEventListener('click', async () => {
       if (this.currentExam) {
         const attempt = examStateMachine.getAttempt() || this.lastSubmittedAttempt;
         if (attempt) {
+          const { analyticsService } = await import('../features/analytics/analytics-service');
           const report = analyticsService.generateReport(this.currentExam, attempt);
           analyticsService.exportCSVGradebook(report);
         }
@@ -1399,6 +1407,10 @@ export class OmniQuizApp {
       if (this.currentExam) {
         const attempt = examStateMachine.getAttempt() || this.lastSubmittedAttempt;
         if (attempt) {
+          const [{ analyticsService }, { downloadScoreCard }] = await Promise.all([
+            import('../features/analytics/analytics-service'),
+            import('../features/analytics/score-card-generator'),
+          ]);
           const report = analyticsService.generateReport(this.currentExam, attempt);
           const candidateName =
             (document.getElementById('input-join-name') as HTMLInputElement | null)?.value.trim() ||
@@ -1427,21 +1439,24 @@ export class OmniQuizApp {
     document.getElementById('btn-tools-host-room')?.addEventListener('click', createRoomHandler);
 
     // Question Studio Triggers (Hero Button & Tools Modal)
-    const openQuestionStudioHandler = (): void => {
+    const openQuestionStudioHandler = async (): Promise<void> => {
       const toolsModal = document.getElementById('tools-modal');
       if (toolsModal) toolsModal.style.display = 'none';
+      const { questionStudio } = await import('../features/editor/question-studio');
+      this.questionStudioMod = questionStudio;
       questionStudio.open(this.currentExam, (updatedExam) => {
         this.openExamSetupModal(updatedExam);
       });
     };
-    document.getElementById('btn-open-studio-hero')?.addEventListener('click', openQuestionStudioHandler);
-    document.getElementById('btn-tools-open-studio')?.addEventListener('click', openQuestionStudioHandler);
+    document.getElementById('btn-open-studio-hero')?.addEventListener('click', () => void openQuestionStudioHandler());
+    document.getElementById('btn-tools-open-studio')?.addEventListener('click', () => void openQuestionStudioHandler());
 
     // History & Analytics Dashboard (Weakness Bank & Sổ Tay Câu Sai)
-    const openAnalyticsHandler = (): void => {
+    const openAnalyticsHandler = async (): Promise<void> => {
       const toolsModal = document.getElementById('tools-modal');
       if (toolsModal) toolsModal.style.display = 'none';
       soundEngine.playClick();
+      const { analyticsDashboard } = await import('../features/analytics/analytics-dashboard');
       void analyticsDashboard.openAnalyticsModal(
         (retryExam) => {
           this.openExamSetupModal(retryExam);
@@ -1451,7 +1466,7 @@ export class OmniQuizApp {
         }
       );
     };
-    document.getElementById('btn-tools-history')?.addEventListener('click', openAnalyticsHandler);
+    document.getElementById('btn-tools-history')?.addEventListener('click', () => void openAnalyticsHandler());
     document.getElementById('btn-close-history')?.addEventListener('click', () => {
       const historyModal = document.getElementById('history-modal');
       if (historyModal) historyModal.style.display = 'none';
@@ -1485,14 +1500,15 @@ export class OmniQuizApp {
     });
 
     // AI Vision OCR & Camera Scan Trigger
-    const openVisionModalHandler = (): void => {
+    const openVisionModalHandler = async (): Promise<void> => {
       soundEngine.playClick();
+      const { visionExamImporter } = await import('../features/editor/vision-exam-importer');
       visionExamImporter.openVisionModal((questions) => {
-        this.loadQuestionsToStudio(questions);
+        void this.loadQuestionsToStudio(questions);
       });
     };
-    document.getElementById('btn-hero-ocr')?.addEventListener('click', openVisionModalHandler);
-    document.getElementById('btn-tools-ocr')?.addEventListener('click', openVisionModalHandler);
+    document.getElementById('btn-hero-ocr')?.addEventListener('click', () => void openVisionModalHandler());
+    document.getElementById('btn-tools-ocr')?.addEventListener('click', () => void openVisionModalHandler());
 
     // AI Sensei Drawer Triggers
     const openAiSenseiHandler = (): void => {
@@ -1635,7 +1651,9 @@ export class OmniQuizApp {
     // Render Canvas QR
     const qrCanvas = modal.querySelector('#share-modal-qr-canvas') as HTMLCanvasElement | null;
     if (qrCanvas) {
-      classroomManager.renderQrToCanvas(qrCanvas, shareUrl, 200);
+      void import('../features/classroom/classroom-manager').then(({ classroomManager }) => {
+        classroomManager.renderQrToCanvas(qrCanvas, shareUrl, 200);
+      });
     }
 
     modal.querySelector('#btn-copy-share-link')?.addEventListener('click', () => {
@@ -1645,7 +1663,9 @@ export class OmniQuizApp {
 
     modal.querySelector('#btn-open-live-proctor')?.addEventListener('click', () => {
       modal!.style.display = 'none';
-      classroomManager.showTeacherDashboardModal(pin);
+      void import('../features/classroom/classroom-manager').then(({ classroomManager }) => {
+        classroomManager.showTeacherDashboardModal(pin);
+      });
     });
 
     modal.querySelector('#btn-close-room-share')?.addEventListener('click', () => {
@@ -1702,26 +1722,29 @@ export class OmniQuizApp {
   /**
    * Phase 6.0: Open Boss Raid Mode Flow
    */
-  public openBossRaidFlow(): void {
+  public async openBossRaidFlow(): Promise<void> {
     soundEngine.playClick();
-    bossRaidEngine.openBossRaidModal((boss) => {
+    const { bossRaidEngine } = await import('../features/arena/boss-raid-engine');
+    this.bossRaidMod = bossRaidEngine;
+    bossRaidEngine.openBossRaidModal(async (boss) => {
       this.selectedBoss = boss;
       this.currentMode = 'boss_raid';
 
       if (this.currentExam) {
-        this.loadExam(this.currentExam);
+        await this.loadExam(this.currentExam);
       } else if (this.pendingExam) {
-        this.loadExam(this.pendingExam);
+        await this.loadExam(this.pendingExam);
       } else {
+        const allSamples = await getPreloadedSampleExams();
         const sample =
           boss.id === 'calculus_demon'
-            ? getSampleExamByKey('math_50') || getPreloadedSampleExams()[0]
+            ? (await getSampleExamByKey('math_50')) || allSamples[0]
             : boss.id === 'quantum_entity'
-              ? getSampleExamByKey('physics_12') || getPreloadedSampleExams()[1]
-              : getSampleExamByKey('quick_5') || getPreloadedSampleExams()[0];
+              ? (await getSampleExamByKey('physics_12')) || allSamples[1]
+              : (await getSampleExamByKey('quick_5')) || allSamples[0];
 
         if (sample) {
-          this.loadExam(sample);
+          await this.loadExam(sample);
         }
       }
     });
@@ -1730,7 +1753,9 @@ export class OmniQuizApp {
   /**
    * Phase 6.0: Loads extracted or generated questions into QuestionStudio
    */
-  public loadQuestionsToStudio(questions: Question[]): void {
+  public async loadQuestionsToStudio(questions: Question[]): Promise<void> {
+    const { questionStudio } = await import('../features/editor/question-studio');
+    this.questionStudioMod = questionStudio;
     questionStudio.open(this.currentExam, (updatedExam) => {
       this.openExamSetupModal(updatedExam);
     });
@@ -1744,7 +1769,8 @@ export class OmniQuizApp {
     soundEngine.playClick();
     let exam = await localDB.getExamById(attempt.examId);
     if (!exam) {
-      exam = this.currentExam || getPreloadedSampleExams()[0];
+      const samples = await getPreloadedSampleExams();
+      exam = this.currentExam || samples[0];
     }
     if (exam) {
       this.currentExam = exam;

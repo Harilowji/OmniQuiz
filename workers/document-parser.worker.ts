@@ -168,9 +168,55 @@ export function convertOmmlToLatex(omml: string): string {
   return str;
 }
 
+export function parseDocxRelTargets(relsXml: string): Record<string, string> {
+  const relMap: Record<string, string> = {};
+  const relRegex = /<Relationship\b([^>]*)\/?>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = relRegex.exec(relsXml)) !== null) {
+    const attrs = m[1] ?? '';
+    const idMatch = /\bId="([^"]+)"/i.exec(attrs);
+    const targetMatch = /\bTarget="([^"]+)"/i.exec(attrs);
+    if (idMatch?.[1] && targetMatch?.[1]) {
+      const cleanTarget = targetMatch[1].replace(/^\/+/, '');
+      relMap[idMatch[1]] = cleanTarget.startsWith('word/') ? cleanTarget : `word/${cleanTarget}`;
+    }
+  }
+  return relMap;
+}
+
+export function injectDocxEmbeddedImageTokens(docXml: string, relMap: Record<string, string>): string {
+  const replaceGraphic = (block: string): string => {
+    const embedMatch = /(?:r:embed|r:id)="([^"]+)"/i.exec(block);
+    const target = embedMatch?.[1] ? relMap[embedMatch[1]] : undefined;
+    if (target) {
+      return `<w:r><w:t xml:space="preserve"> [EMBEDDED_IMG:${target}] </w:t></w:r>`;
+    }
+    return block;
+  };
+  return docXml
+    .replace(/<w:drawing\b[\s\S]*?<\/w:drawing>/gi, replaceGraphic)
+    .replace(/<w:pict\b[\s\S]*?<\/w:pict>/gi, replaceGraphic);
+}
+
+export function extractEmbeddedImgFromChunk(
+  chunk: string,
+  diagramBlobs?: Record<string, string>
+): { cleanedChunk: string; diagramUrl?: string } {
+  let diagramUrl: string | undefined;
+  const cleanedChunk = chunk.replace(/\[EMBEDDED_IMG:([^\]]+)\]/g, (_full, rawPath: string) => {
+    const key = rawPath.trim();
+    if (!diagramUrl && diagramBlobs?.[key]) {
+      diagramUrl = diagramBlobs[key];
+    }
+    return '';
+  });
+  return { cleanedChunk: cleanedChunk.trim(), diagramUrl };
+}
+
 /**
  * 1. Parse DOCX via JSZip deep XML run extraction + Mammoth HTML conversion
  * Preserves underline, bold, custom font colors (red FF0000, etc.), highlight yellow,
+ * maps <w:drawing> rId -> word/media/* via word/_rels/document.xml.rels,
  * and converts OMML equations to KaTeX LaTeX syntax.
  */
 async function parseDocxWithDiagrams(
@@ -198,9 +244,16 @@ async function parseDocxWithDiagrams(
       }
     }
 
+    const relsEntry = zip.files['word/_rels/document.xml.rels'];
+    const relMap = relsEntry ? parseDocxRelTargets(await relsEntry.async('string')) : {};
+
     const docXmlEntry = zip.files['word/document.xml'];
     if (docXmlEntry) {
       let docXml = await docXmlEntry.async('string');
+
+      if (Object.keys(relMap).length > 0) {
+        docXml = injectDocxEmbeddedImageTokens(docXml, relMap);
+      }
 
       // 1. Convert OMML to LaTeX inside <w:t> runs
       docXml = docXml.replace(/<m:oMathPara[^>]*>([\s\S]*?)<\/m:oMathPara>/gi, (_m, inner) => {
@@ -721,7 +774,6 @@ export function tokenizeExamDocument(
   const questionSplitRegex = /(?=(?:\n|^)\s*(?:(?:Câu\s*hỏi|Câu|Question|Bài|Q)\s*\d+[:.\s/—–\)-]+|\d+(?:\([^)]*\))?[:.\s/—–\)>]\s+(?=[A-ZÀ-Ỹ$\*0-9(])|Q\d+[:.\s]+))/iu;
   const rawChunks = bodyWithNormalizedOptions.split(questionSplitRegex);
 
-  const diagramKeys = diagramBlobs ? Object.keys(diagramBlobs) : [];
   const questions: Question[] = [];
   const warnings: ParserWarning[] = [];
   let questionCounter = 1;
@@ -737,14 +789,11 @@ export function tokenizeExamDocument(
       continue;
     }
 
-    // Attach diagram if available
-    const assignedDiagram =
-      diagramKeys.length >= questionCounter && diagramBlobs
-        ? diagramBlobs[diagramKeys[questionCounter - 1] ?? '']
-        : undefined;
+    // Attach diagram strictly by positional [EMBEDDED_IMG:...] token in this question chunk
+    const { cleanedChunk, diagramUrl: assignedDiagram } = extractEmbeddedImgFromChunk(trimmed, diagramBlobs);
 
     const parsedQ = parseSingleQuestionChunk(
-      trimmed,
+      cleanedChunk,
       questionCounter,
       subjectHint,
       globalPassage,

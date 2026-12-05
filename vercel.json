@@ -3,8 +3,8 @@
   "cleanUrls": true,
   "rewrites": [
     {
-      "source": "/api/(.*)",
-      "destination": "/api/index.js"
+      "source": "/((?!assets/|fixtures/|sw\\.js|manifest\\.json).*)",
+      "destination": "/index.html"
     }
   ],
   "headers": [

@@ -5,9 +5,7 @@
  */
 
 import { guildCardManager } from '../gamification/guild-card';
-import { SAMPLE_EXAMS_MAP } from '../../shared/sample-banks';
-import { shareExamLinkService } from '../classroom/share-exam-link';
-import { visionExamImporter } from '../editor/vision-exam-importer';
+import { getSampleExamByKey } from '../../shared/sample-banks';
 import { soundEngine } from '../../shared/audio/sound-engine';
 
 export interface LobbyHandlers {
@@ -114,13 +112,14 @@ export class LobbyView {
       });
     });
 
-    dropzone.addEventListener('drop', (e) => {
+    dropzone.addEventListener('drop', async (e) => {
       const dt = e.dataTransfer;
       if (dt && dt.files && dt.files.length > 0) {
         const file = dt.files[0];
         if (file) {
           if (file.type.startsWith('image/')) {
             soundEngine.playClick();
+            const { visionExamImporter } = await import('../editor/vision-exam-importer');
             visionExamImporter.openVisionModal((questions) => {
               const app = (window as unknown as { OmniQuizAppInstance?: { loadQuestionsToStudio: (q: typeof questions) => void } }).OmniQuizAppInstance;
               app?.loadQuestionsToStudio(questions);
@@ -273,9 +272,10 @@ export class LobbyView {
 
           shareBtn.addEventListener('click', async (e) => {
             e.stopPropagation();
-            const exam = SAMPLE_EXAMS_MAP[bankKey];
+            const exam = await getSampleExamByKey(bankKey);
             if (exam) {
               soundEngine.playClick();
+              const { shareExamLinkService } = await import('../classroom/share-exam-link');
               await shareExamLinkService.openShareModal(exam);
             }
           });

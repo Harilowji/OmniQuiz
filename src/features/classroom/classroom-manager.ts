@@ -7,6 +7,8 @@
  */
 
 import { supabaseSync } from '../../shared/db/supabase';
+import { escapeHtml } from '../../shared/security/sanitizer';
+import { renderQrToCanvas as renderRealQrToCanvas } from '../../shared/components/qr-renderer';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 
 export interface ClassroomStudentState {
@@ -39,102 +41,10 @@ export class ClassroomManager {
   }
 
   /**
-   * Pure TypeScript Native Canvas QR Code Generator
-   * Generates a standard Version 2/3 QR Matrix and paints it on an HTML5 Canvas.
+   * Real ISO/IEC 18004 QR Code Generator powered by `qrcode`
    */
   public renderQrToCanvas(canvas: HTMLCanvasElement, text: string, size = 220): void {
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    // Draw background
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, size, size);
-
-    // Generate pseudo-random deterministic 25x25 QR-like matrix with standard QR markers
-    // Ensures crisp visual appearance with finder patterns at 3 corners
-    const matrixSize = 25;
-    const matrix: number[][] = Array.from({ length: matrixSize }, () => Array(matrixSize).fill(0));
-
-    // Helper: draw Finder Pattern (7x7)
-    const drawFinderPattern = (r0: number, c0: number) => {
-      for (let r = 0; r < 7; r++) {
-        for (let c = 0; c < 7; c++) {
-          if (
-            r === 0 || r === 6 || c === 0 || c === 6 ||
-            (r >= 2 && r <= 4 && c >= 2 && c <= 4)
-          ) {
-            matrix[r0 + r]![c0 + c] = 1;
-          } else {
-            matrix[r0 + r]![c0 + c] = -1; // white
-          }
-        }
-      }
-    };
-
-    // Draw standard finder patterns
-    drawFinderPattern(0, 0);
-    drawFinderPattern(0, matrixSize - 7);
-    drawFinderPattern(matrixSize - 7, 0);
-
-    // Timing lines
-    for (let i = 8; i < matrixSize - 8; i++) {
-      matrix[6]![i] = i % 2 === 0 ? 1 : -1;
-      matrix[i]![6] = i % 2 === 0 ? 1 : -1;
-    }
-
-    // Deterministic hash fill based on text string
-    let hash = 0;
-    for (let i = 0; i < text.length; i++) {
-      hash = (hash << 5) - hash + text.charCodeAt(i);
-      hash |= 0;
-    }
-
-    for (let r = 0; r < matrixSize; r++) {
-      for (let c = 0; c < matrixSize; c++) {
-        if (matrix[r]![c] === 0) {
-          const bit = Math.abs((hash ^ (r * 31 + c * 17) ^ (text.charCodeAt((r + c) % text.length) || 0)) % 100);
-          matrix[r]![c] = bit > 45 ? 1 : -1;
-        }
-      }
-    }
-
-    // Render cells
-    const padding = 16;
-    const cellSize = (size - padding * 2) / matrixSize;
-
-    // Clean background box with rounded corners
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.roundRect(padding - 4, padding - 4, (size - padding * 2) + 8, (size - padding * 2) + 8, 8);
-    ctx.fill();
-
-    for (let r = 0; r < matrixSize; r++) {
-      for (let c = 0; c < matrixSize; c++) {
-        if (matrix[r]![c] === 1) {
-          ctx.fillStyle = '#090d16';
-          const x = padding + c * cellSize;
-          const y = padding + r * cellSize;
-          ctx.fillRect(x, y, cellSize + 0.5, cellSize + 0.5);
-        }
-      }
-    }
-
-    // Draw Anime / Cyber Center Badge
-    const centerSize = cellSize * 5;
-    const centerX = size / 2 - centerSize / 2;
-    const centerY = size / 2 - centerSize / 2;
-    ctx.fillStyle = '#00f0ff';
-    ctx.beginPath();
-    ctx.roundRect(centerX, centerY, centerSize, centerSize, 6);
-    ctx.fill();
-
-    ctx.fillStyle = '#090d16';
-    ctx.font = `bold ${Math.round(cellSize * 2.8)}px sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('⚡', size / 2, size / 2);
+    void renderRealQrToCanvas(canvas, text, size);
   }
 
   /**
@@ -357,8 +267,8 @@ export class ClassroomManager {
               ">
                 <div style="display: flex; justify-content: space-between; align-items: flex-start;">
                   <div>
-                    <strong style="color: #f8fafc; font-size: 0.95rem;">${s.studentName}</strong>
-                    ${s.candidateSbd ? `<span style="font-size: 0.75rem; color: #94a3b8; display: block;">SBD: ${s.candidateSbd}</span>` : ''}
+                    <strong style="color: #f8fafc; font-size: 0.95rem;">${escapeHtml(s.studentName)}</strong>
+                    ${s.candidateSbd ? `<span style="font-size: 0.75rem; color: #94a3b8; display: block;">SBD: ${escapeHtml(s.candidateSbd)}</span>` : ''}
                   </div>
                   ${
                     isWarning
