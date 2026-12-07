@@ -61,6 +61,9 @@ export class OmniQuizApp {
 
     // 5. Bind UI Global Controls & Events
     this.bindGlobalEventListeners();
+    this.updateCloudStatusBadge();
+    this.bindAuthModalEvents();
+    this.bindAzotaProEntrypoints();
 
     // 6. Check URL Parameters for PIN room or Compressed Share Link (?pin=... / ?share=...)
     await this.checkUrlShareParams();
@@ -1434,6 +1437,45 @@ export class OmniQuizApp {
       }
     });
 
+    // Export Excel (.xlsx) 3-Sheet Azota Gradebook
+    document.getElementById('btn-export-excel')?.addEventListener('click', async () => {
+      if (this.currentExam) {
+        const attempt = examStateMachine.getAttempt() || this.lastSubmittedAttempt;
+        if (attempt) {
+          const { analyticsService } = await import('../features/analytics/analytics-service');
+          const report = analyticsService.generateReport(this.currentExam, attempt);
+          const candidateName =
+            (document.getElementById('input-join-name') as HTMLInputElement | null)?.value.trim() ||
+            'Thí sinh tự do';
+          const candidateSbd =
+            (document.getElementById('input-join-sbd') as HTMLInputElement | null)?.value.trim() || '--';
+          await analyticsService.exportClassGradebookXlsx(
+            this.currentExam,
+            [
+              {
+                candidateName,
+                candidateSbd,
+                score: Number(((report.scorePercentage / 100) * 10).toFixed(2)),
+                correctCount: report.correctCount,
+                totalQuestions: report.totalQuestions,
+                timeSpentSeconds: report.totalTimeSpentSeconds,
+                tabSwitches: attempt.violations?.length || 0,
+                submittedAt: new Date(attempt.submittedAt || Date.now()).toLocaleString('vi-VN'),
+                answers: attempt.answers,
+              },
+            ],
+            (attempt.violations || []).map((v) => ({
+              candidateName,
+              eventType: v.type,
+              detail: v.detail,
+              occurredAt: new Date(v.timestamp).toLocaleString('vi-VN'),
+            }))
+          );
+          themeManager.showToast('📊 Đã xuất file Bảng Điểm Excel (.xlsx)!');
+        }
+      }
+    });
+
     // Viral Score Card Certificate Generator (OG 1200x630)
     document.getElementById('btn-export-scorecard')?.addEventListener('click', async () => {
       if (this.currentExam) {
@@ -1838,6 +1880,151 @@ export class OmniQuizApp {
       maxScore: opts.maxScore ?? 10,
       onSave: opts.onSave || (async () => {}),
     });
+  }
+
+  private async updateCloudStatusBadge(): Promise<void> {
+    const { supabaseSync } = await import('../shared/db/supabase');
+    const badge = document.getElementById('server-status-badge');
+    const textEl = document.getElementById('server-status-text');
+    const authBtn = document.getElementById('btn-auth-toggle');
+
+    if (authBtn) authBtn.style.display = 'inline-flex';
+    if (badge) badge.style.display = 'inline-flex';
+    if (textEl) {
+      textEl.textContent = supabaseSync.isConnected()
+        ? '☁️ Cloud Sẵn Sàng'
+        : '💾 Chế độ Cục bộ (Offline-First)';
+    }
+  }
+
+  private bindAuthModalEvents(): void {
+    const authModal = document.getElementById('auth-modal');
+    const authBtn = document.getElementById('btn-auth-toggle');
+    const closeBtn = document.getElementById('btn-close-auth-modal');
+    const tabLogin = document.getElementById('tab-btn-login');
+    const tabRegister = document.getElementById('tab-btn-register');
+    const loginForm = document.getElementById('auth-login-form') as HTMLFormElement | null;
+    const registerForm = document.getElementById('auth-register-form') as HTMLFormElement | null;
+    const alertBox = document.getElementById('auth-alert-box');
+
+    const showAlert = (msg: string, isError = false) => {
+      if (!alertBox) return;
+      alertBox.style.display = 'block';
+      alertBox.style.background = isError ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)';
+      alertBox.style.color = isError ? '#ef4444' : '#10b981';
+      alertBox.textContent = msg;
+    };
+
+    authBtn?.addEventListener('click', () => {
+      if (authModal) authModal.style.display = 'flex';
+    });
+    closeBtn?.addEventListener('click', () => {
+      if (authModal) authModal.style.display = 'none';
+    });
+
+    tabLogin?.addEventListener('click', () => {
+      tabLogin.classList.add('active');
+      tabRegister?.classList.remove('active');
+      if (loginForm) loginForm.style.display = 'block';
+      if (registerForm) registerForm.style.display = 'none';
+    });
+    tabRegister?.addEventListener('click', () => {
+      tabRegister.classList.add('active');
+      tabLogin?.classList.remove('active');
+      if (registerForm) registerForm.style.display = 'block';
+      if (loginForm) loginForm.style.display = 'none';
+    });
+
+    loginForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const { supabaseSync } = await import('../shared/db/supabase');
+      if (!supabaseSync.isConnected()) {
+        showAlert('Chưa cấu hình VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY. Hệ thống đang chạy ở Chế độ Cục bộ (Offline-First).', true);
+        return;
+      }
+      const email = (document.getElementById('login-email') as HTMLInputElement | null)?.value.trim() || '';
+      const password = (document.getElementById('login-password') as HTMLInputElement | null)?.value || '';
+      const res = await supabaseSync.signIn(email, password);
+      if (res.error) {
+        showAlert(res.error.message || 'Đăng nhập thất bại.', true);
+      } else {
+        showAlert('✅ Đăng nhập Supabase thành công!');
+        setTimeout(() => {
+          if (authModal) authModal.style.display = 'none';
+        }, 700);
+      }
+    });
+
+    registerForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const { supabaseSync } = await import('../shared/db/supabase');
+      if (!supabaseSync.isConnected()) {
+        showAlert('Chưa cấu hình VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY. Hệ thống đang chạy ở Chế độ Cục bộ (Offline-First).', true);
+        return;
+      }
+      const name = (document.getElementById('register-name') as HTMLInputElement | null)?.value.trim() || 'Học viên';
+      const email = (document.getElementById('register-email') as HTMLInputElement | null)?.value.trim() || '';
+      const password = (document.getElementById('register-password') as HTMLInputElement | null)?.value || '';
+      const role = ((document.getElementById('register-role') as HTMLSelectElement | null)?.value || 'student') as 'student' | 'teacher';
+      const res = await supabaseSync.signUp(email, password, name, role);
+      if (res.error) {
+        showAlert(res.error.message || 'Đăng ký thất bại.', true);
+      } else {
+        showAlert('✅ Đăng ký tài khoản thành công! Vui lòng kiểm tra email nếu cần xác nhận.');
+      }
+    });
+
+    document.getElementById('btn-auth-logout')?.addEventListener('click', async () => {
+      const { supabaseSync } = await import('../shared/db/supabase');
+      await supabaseSync.signOut();
+      if (authModal) authModal.style.display = 'none';
+    });
+  }
+
+  private bindAzotaProEntrypoints(): void {
+    const closeToolsIfOpen = () => {
+      const tm = document.getElementById('tools-modal');
+      if (tm) tm.style.display = 'none';
+    };
+
+    const openClasses = async () => {
+      closeToolsIfOpen();
+      const { openClassRosterModal } = await import('../features/classroom/azota-hub-modals');
+      await openClassRosterModal();
+    };
+
+    const openHomework = async () => {
+      closeToolsIfOpen();
+      const { openHomeworkHubModal } = await import('../features/classroom/azota-hub-modals');
+      await openHomeworkHubModal();
+    };
+
+    const openBank = async () => {
+      closeToolsIfOpen();
+      const { openQuestionBankMatrixModal } = await import('../features/classroom/azota-hub-modals');
+      openQuestionBankMatrixModal((exam) => {
+        this.openExamSetupModal(exam);
+      });
+    };
+
+    const openProctor = async () => {
+      closeToolsIfOpen();
+      const { classroomManager } = await import('../features/classroom/classroom-manager');
+      const pin = this.currentExam?.roomCode || '101201';
+      classroomManager.showTeacherDashboardModal(pin);
+    };
+
+    document.getElementById('btn-azota-classes')?.addEventListener('click', () => void openClasses());
+    document.getElementById('btn-tools-azota-classes')?.addEventListener('click', () => void openClasses());
+
+    document.getElementById('btn-azota-homework')?.addEventListener('click', () => void openHomework());
+    document.getElementById('btn-tools-azota-homework')?.addEventListener('click', () => void openHomework());
+
+    document.getElementById('btn-azota-bank')?.addEventListener('click', () => void openBank());
+    document.getElementById('btn-tools-azota-bank')?.addEventListener('click', () => void openBank());
+
+    document.getElementById('btn-azota-proctor')?.addEventListener('click', () => void openProctor());
+    document.getElementById('btn-tools-azota-proctor')?.addEventListener('click', () => void openProctor());
   }
 }
 

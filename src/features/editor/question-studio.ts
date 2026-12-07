@@ -93,7 +93,15 @@ export class QuestionStudio {
   }
 
   private countUnanswered(): number {
-    return this.currentQuestions.filter((q) => !q.correctAnswer || q.correctAnswer.length === 0).length;
+    return this.currentQuestions.filter((q) => {
+      if (q.type === 'true_false_group') {
+        return !q.subItems || q.subItems.length < 4;
+      }
+      if (q.type === 'short_answer' || q.type === 'fill_in') {
+        return !q.shortAnswerKey || !q.shortAnswerKey.trim();
+      }
+      return !q.correctAnswer || q.correctAnswer.length === 0;
+    }).length;
   }
 
   private updateHeaderStats(): void {
@@ -668,6 +676,63 @@ ${questionsPrompt}`;
     if (!container) return;
 
     container.innerHTML = '';
+
+    if (q.type === 'true_false_group') {
+      if (!q.subItems || q.subItems.length === 0) {
+        q.subItems = (['a', 'b', 'c', 'd'] as const).map((id) => ({
+          id,
+          text: `Mệnh đề ${id.toUpperCase()}`,
+          isCorrect: true,
+        }));
+      }
+      q.subItems.forEach((sub, sIdx) => {
+        const row = document.createElement('div');
+        row.className = 'studio-opt-row';
+        row.style.cssText = 'display: flex; align-items: center; gap: 8px; margin-bottom: 8px;';
+        row.innerHTML = `
+          <span style="font-weight: 800; min-width: 24px; color: var(--primary-color);">${sub.id})</span>
+          <input type="text" class="custom-select studio-tf-input" value="${this.escapeHtml(sub.text)}" style="flex: 1; padding: 6px 10px;">
+          <button type="button" class="btn-action btn-tf-toggle ${sub.isCorrect ? 'active' : ''}" style="min-width: 78px; min-height: 36px; font-weight: 700;">
+            ${sub.isCorrect ? '✓ Đúng' : '✗ Sai'}
+          </button>
+        `;
+        const inp = row.querySelector('.studio-tf-input') as HTMLInputElement | null;
+        inp?.addEventListener('input', () => {
+          if (q.subItems && q.subItems[sIdx]) {
+            q.subItems[sIdx].text = inp.value;
+            this.updateLivePreview(q);
+          }
+        });
+        row.querySelector('.btn-tf-toggle')?.addEventListener('click', () => {
+          if (q.subItems && q.subItems[sIdx]) {
+            q.subItems[sIdx].isCorrect = !q.subItems[sIdx].isCorrect;
+            this.renderOptionsForm(q);
+            this.updateLivePreview(q);
+            this.updateHeaderStats();
+          }
+        });
+        container.appendChild(row);
+      });
+      return;
+    }
+
+    if (q.type === 'short_answer' || q.type === 'fill_in') {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'display: flex; flex-direction: column; gap: 6px;';
+      wrap.innerHTML = `
+        <label style="font-size: 0.85rem; opacity: 0.85;">Đáp án chuẩn (số hoặc chuỗi ngắn, VD: 12.5 hoặc -4):</label>
+        <input type="text" id="studio-short-answer-key" class="custom-select" value="${this.escapeHtml(q.shortAnswerKey || '')}" placeholder="Nhập đáp số đúng..." style="max-width: 320px; padding: 8px 12px; font-weight: 700;">
+      `;
+      const keyInp = wrap.querySelector('#studio-short-answer-key') as HTMLInputElement | null;
+      keyInp?.addEventListener('input', () => {
+        q.shortAnswerKey = keyInp.value;
+        this.updateLivePreview(q);
+        this.updateHeaderStats();
+      });
+      container.appendChild(wrap);
+      return;
+    }
+
     const answers = q.correctAnswer || [];
 
     q.options.forEach((optText, optIdx) => {
@@ -735,19 +800,37 @@ ${questionsPrompt}`;
     );
     const answers = q.correctAnswer || [];
 
-    const optionsHtml = (q.options || [])
-      .map((opt, optIdx) => {
-        const letter = String.fromCharCode(65 + optIdx);
-        const isCorr = answers.includes(optIdx);
-        return `
-          <div style="display: flex; align-items: baseline; gap: 8px; margin: 4px 0; color: ${isCorr ? '#22c55e' : 'inherit'}; font-weight: ${isCorr ? '700' : 'normal'};">
-            <span><strong>${letter}.</strong></span>
-            <span>${KaTeXRenderer.renderTextWithMath(opt)}</span>
-            ${isCorr ? '<span style="font-size: 0.8rem; margin-left: 6px;">✓ (Đúng)</span>' : ''}
-          </div>
-        `;
-      })
-      .join('');
+    let optionsHtml = '';
+    if (q.type === 'true_false_group') {
+      optionsHtml = (q.subItems || [])
+        .map(
+          (sub) => `
+          <div style="display: flex; align-items: baseline; gap: 8px; margin: 4px 0;">
+            <span><strong>${sub.id})</strong></span>
+            <span>${KaTeXRenderer.renderTextWithMath(sub.text)}</span>
+            <span style="font-size: 0.8rem; margin-left: auto; font-weight: 700; color: ${sub.isCorrect ? '#22c55e' : '#ef4444'};">
+              ${sub.isCorrect ? '✓ Đúng' : '✗ Sai'}
+            </span>
+          </div>`
+        )
+        .join('');
+    } else if (q.type === 'short_answer' || q.type === 'fill_in') {
+      optionsHtml = `<div style="margin: 6px 0; color: #22c55e; font-weight: 700;">Đáp số đúng: ${this.escapeHtml(q.shortAnswerKey || '(Chưa nhập)')}</div>`;
+    } else {
+      optionsHtml = (q.options || [])
+        .map((opt, optIdx) => {
+          const letter = String.fromCharCode(65 + optIdx);
+          const isCorr = answers.includes(optIdx);
+          return `
+            <div style="display: flex; align-items: baseline; gap: 8px; margin: 4px 0; color: ${isCorr ? '#22c55e' : 'inherit'}; font-weight: ${isCorr ? '700' : 'normal'};">
+              <span><strong>${letter}.</strong></span>
+              <span>${KaTeXRenderer.renderTextWithMath(opt)}</span>
+              ${isCorr ? '<span style="font-size: 0.8rem; margin-left: 6px;">✓ (Đúng)</span>' : ''}
+            </div>
+          `;
+        })
+        .join('');
+    }
 
     const expHtml = q.explanation
       ? `<div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(255,255,255,0.1); font-size: 0.88rem; color: #94a3b8;"><strong>💡 Lời giải:</strong> ${KaTeXRenderer.renderTextWithMath(q.explanation)}</div>`
@@ -897,6 +980,17 @@ ${questionsPrompt}`;
       if (q) {
         q.explanation = qExpInput.value;
         this.updateLivePreview(q);
+      }
+    });
+
+    const qTypeSelect = document.getElementById('studio-select-type') as HTMLSelectElement | null;
+    qTypeSelect?.addEventListener('change', () => {
+      const q = this.currentQuestions[this.activeQuestionIndex];
+      if (q) {
+        q.type = (qTypeSelect.value || 'single') as QuestionType;
+        this.renderOptionsForm(q);
+        this.updateLivePreview(q);
+        this.updateHeaderStats();
       }
     });
 

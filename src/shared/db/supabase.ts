@@ -6,11 +6,7 @@
 import { createClient, type SupabaseClient, type RealtimeChannel } from '@supabase/supabase-js';
 import type { Exam, ExamAttempt, RoomParticipant, RoomSession } from '../types';
 
-// Default / fallback keys (can be overridden via localStorage or env)
-const DEFAULT_SUPABASE_URL = 'https://xykbfxocdquvcvjcfbqt.supabase.co';
-const DEFAULT_SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh5a2JmeG9jZHF1dmN2amNmYnF0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3MjYwNDgzNDIsImV4cCI6MjA0MTYyNDM0Mn0.N5ZkFvFz4zB8m08hI286-9L5q8WqB3F1-m6b-0F7y5Y';
-
+// Optional user-configured keys via Vite env or localStorage (no dead hardcoded fallback URL)
 export class SupabaseSyncService {
   private client: SupabaseClient | null = null;
   private currentRoomChannel: RealtimeChannel | null = null;
@@ -38,17 +34,24 @@ export class SupabaseSyncService {
     const envUrl = metaEnv?.VITE_SUPABASE_URL;
     const envKey = metaEnv?.VITE_SUPABASE_ANON_KEY;
 
-    const url =
+    const url = (
       envUrl ||
       (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL) ||
       this.getStorageItem('omniquiz_supabase_url') ||
-      DEFAULT_SUPABASE_URL;
+      ''
+    ).trim();
 
-    const anonKey =
+    const anonKey = (
       envKey ||
       (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_ANON_KEY) ||
       this.getStorageItem('omniquiz_supabase_key') ||
-      DEFAULT_SUPABASE_ANON_KEY;
+      ''
+    ).trim();
+
+    if (!url || !anonKey) {
+      this.client = null;
+      return;
+    }
 
     try {
       this.client = createClient(url, anonKey, {
