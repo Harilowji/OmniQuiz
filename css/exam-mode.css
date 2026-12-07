@@ -1,0 +1,810 @@
+﻿/* css/exam-mode.css - Azota Pro Official Exam Mode & CBT Palette */
+/* QUESTION CARD - HIGH PERFORMANCE SAMEKO CARD */
+.question-block {
+    background: var(--card-bg);
+    border: 1.5px solid var(--card-border);
+    border-left: 5px solid var(--primary-color);
+    border-radius: var(--r-xl, 26px);
+    box-shadow: var(--card-shadow);
+    padding: 28px 32px;
+    margin-bottom: 22px;
+    scroll-margin-top: 130px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 240px;
+    contain: layout style paint;
+    transform: translateZ(0);
+    -webkit-transform: translateZ(0);
+    transition: border-color 0.15s ease;
+}
+.question-block:hover {
+    border-color: color-mix(in srgb, var(--primary-color) 40%, var(--card-border));
+    border-left-color: var(--primary-hover);
+}
+.q-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 14px;
+}
+.question-title {
+    font-size: 1.25em;
+    font-weight: 800;
+    color: var(--heading-color);
+    line-height: 1.6;
+    letter-spacing: -0.01em;
+}
+.q-num-prefix {
+    font-family: var(--font-brand, 'Fredoka', cursive);
+    color: var(--primary-color);
+    font-weight: 700;
+    font-size: 1.1em;
+    margin-right: 6px;
+}
+.flag-btn {
+    background: var(--option-bg);
+    border: 2px solid var(--option-border);
+    color: var(--text-color);
+    border-radius: var(--r-pill, 9999px);
+    padding: 6px 14px;
+    font-size: 0.84em;
+    font-weight: 700;
+    font-family: var(--font-brand, 'Fredoka', cursive);
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.flag-btn:hover, .flag-btn.active {
+    background: #f59e0b;
+    border-color: #d97706;
+    color: #ffffff !important;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(245, 158, 11, 0.3);
+}
+.help-text {
+    font-size: 0.88em;
+    opacity: 0.75;
+    font-style: italic;
+    margin-bottom: 16px;
+}
+
+/* SQUIRCLE OPTIONS (SAMEKO STYLE & SPRING FEEDBACK) */
+.options-container {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+@keyframes samekoOptionPop {
+    0% { transform: scale(0.98); }
+    55% { transform: scale(1.015); }
+    100% { transform: scale(1); }
+}
+.option {
+    padding: 13px 20px;
+    border: 1.5px solid var(--option-border);
+    background: var(--option-bg);
+    border-radius: var(--r-md, 16px);
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.98em;
+    line-height: 1.5;
+    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), background 0.12s ease, border-color 0.12s ease;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transform: translateZ(0);
+}
+.option:hover {
+    background: var(--option-hover-bg);
+    border-color: var(--primary-color);
+    transform: translateY(-2px);
+}
+.option:active {
+    transform: scale(0.985);
+}
+.option-indicator {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 1.5px solid color-mix(in srgb, var(--primary-color) 30%, transparent);
+    background: color-mix(in srgb, var(--primary-color) 10%, transparent);
+    color: var(--primary-color);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-brand, 'Fredoka', cursive);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    flex-shrink: 0;
+    transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.15s ease;
+}
+.option.selected {
+    animation: samekoOptionPop 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+    background: color-mix(in srgb, var(--primary-color) 12%, var(--option-bg)) !important;
+    border-color: var(--primary-color) !important;
+    font-weight: 700;
+}
+.option.selected .option-indicator {
+    background: var(--primary-color) !important;
+    border-color: var(--primary-color) !important;
+    color: #ffffff !important;
+    transform: scale(1.08);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--primary-color) 35%, transparent);
+}
+.option.correct {
+    background: var(--correct-bg) !important;
+    border-color: var(--correct-border) !important;
+    color: var(--correct-text) !important;
+}
+.option.correct .option-indicator {
+    background: var(--correct-border);
+    border-color: var(--correct-border);
+    color: #ffffff;
+}
+.option.incorrect {
+    background: var(--incorrect-bg) !important;
+    border-color: var(--incorrect-border) !important;
+    color: var(--incorrect-text) !important;
+}
+.option.incorrect .option-indicator {
+    background: var(--incorrect-border);
+    border-color: var(--incorrect-border);
+    color: #ffffff;
+}
+.disabled-options {
+    pointer-events: none;
+}
+
+/* EXPLANATION BOX */
+.explanation {
+    margin-top: 20px;
+    padding: 18px 22px;
+    background: var(--exp-bg);
+    border: 1px solid var(--card-border);
+    border-left: 4.5px solid var(--exp-border);
+    border-radius: 14px;
+    font-size: 0.96em;
+    line-height: 1.6;
+    display: none;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.03);
+}
+
+/* AZOTA QUESTION NAVIGATION FOOTER */
+.q-nav-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 22px;
+    padding-top: 16px;
+    border-top: 1px dashed var(--card-border);
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.btn-q-nav {
+    padding: 7px 16px;
+    border-radius: 99px;
+    font-size: 0.86em;
+    font-weight: 600;
+    font-family: inherit;
+    background: var(--option-bg);
+    color: var(--text-color);
+    border: 1.5px solid var(--option-border);
+    cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.btn-q-nav:hover:not(:disabled) {
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+.btn-q-nav:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+    transform: none;
+}
+.btn-q-nav.btn-next-main {
+    background: var(--primary-color);
+    color: #ffffff;
+    border-color: var(--primary-color);
+}
+.btn-q-nav.btn-next-main:hover {
+    background: var(--primary-hover);
+    color: #ffffff;
+}
+.q-indicator-pill {
+    font-size: 0.86em;
+    font-weight: 700;
+    opacity: 0.75;
+}
+
+/* QUESTION PALETTE SIDEBAR (SAMEKO STYLE) */
+.palette-sidebar {
+    position: sticky;
+    top: 80px;
+    background: var(--card-bg);
+    border: 1.5px solid var(--card-border);
+    border-radius: var(--r-xl, 26px);
+    box-shadow: var(--card-shadow);
+    max-height: calc(100vh - 100px);
+    max-height: calc(100dvh - 100px);
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    transform: translateZ(0);
+    -webkit-transform: translateZ(0);
+    backface-visibility: hidden;
+    contain: layout style;
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.palette-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+}
+.palette-title {
+    font-family: var(--font-brand, 'Fredoka', cursive);
+    font-size: 1.18em;
+    font-weight: 700;
+    color: var(--heading-color);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    letter-spacing: 0.01em;
+}
+
+/* Azota Circular Progress Indicator */
+.palette-progress-wrapper {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-brand, 'Fredoka', cursive);
+    font-size: 0.88em;
+    font-weight: 700;
+    color: var(--primary-color);
+    background: color-mix(in srgb, var(--primary-color) 10%, transparent);
+    padding: 4px 10px;
+    border-radius: var(--r-pill, 9999px);
+    border: 1.5px solid color-mix(in srgb, var(--primary-color) 25%, transparent);
+}
+.progress-ring {
+    transform: rotate(-90deg);
+}
+.progress-ring-circle {
+    transition: stroke-dashoffset 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.palette-filters {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 16px;
+    background: color-mix(in srgb, var(--primary-color) 8%, var(--option-bg));
+    padding: 4px;
+    border-radius: var(--r-pill, 9999px);
+    border: 1.5px solid var(--option-border);
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.palette-filters::-webkit-scrollbar {
+    display: none;
+}
+.filter-chip {
+    flex: 1 0 auto;
+    text-align: center;
+    padding: 5px 8px;
+    border-radius: var(--r-pill, 9999px);
+    font-family: var(--font-brand, 'Fredoka', cursive);
+    font-size: 0.82em;
+    font-weight: 600;
+    border: none;
+    background: transparent;
+    color: var(--text-color);
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+.filter-chip:hover {
+    color: var(--primary-color);
+    background: var(--option-hover-bg);
+}
+.filter-chip.active {
+    background: var(--card-bg);
+    color: var(--primary-color);
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--primary-color) 20%, transparent);
+}
+.filter-chip.chip-incorrect {
+    color: #eb6b9d;
+}
+.filter-chip.chip-incorrect.active {
+    background: rgba(235, 107, 157, 0.15);
+    color: #eb6b9d;
+    box-shadow: 0 2px 6px rgba(235, 107, 157, 0.2);
+}
+
+.q-pacing-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.82em;
+    padding: 2px 8px;
+    border-radius: 9999px;
+    background: rgba(148, 163, 184, 0.18);
+    color: var(--text-color);
+    opacity: 0.9;
+    font-weight: 600;
+    margin-left: 6px;
+}
+
+.palette-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+    margin-bottom: 22px;
+}
+.palette-btn {
+    aspect-ratio: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-brand, 'Fredoka', cursive);
+    font-weight: 700;
+    font-size: 1.05em;
+    border-radius: 14px;
+    border: 1.5px solid var(--option-border);
+    background: var(--option-bg);
+    color: var(--text-color);
+    cursor: pointer;
+    position: relative;
+    user-select: none;
+    outline: none;
+    transform: translateZ(0);
+    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.12s ease, background 0.12s ease;
+}
+.palette-btn:hover {
+    border-color: var(--primary-color);
+    transform: translateY(-2px) scale(1.06);
+    z-index: 2;
+}
+.palette-btn:active {
+    transform: scale(0.94);
+}
+
+/* Azota Active ScrollSpy: Question currently centered on screen */
+.palette-btn.current-viewing {
+    border-color: var(--primary-color) !important;
+    background: color-mix(in srgb, var(--primary-color) 16%, transparent) !important;
+    box-shadow: 0 0 0 2px var(--primary-color);
+    color: var(--primary-color) !important;
+    z-index: 3;
+    font-weight: 800;
+}
+
+/* Azota Just-Answered Instant Indicator */
+.palette-btn.just-answered {
+    transform: scale(1.05);
+}
+
+/* Flagged state (Prominent Bookmark/Flag for Exam Strategy) */
+.palette-btn.flagged::after {
+    content: 'ðŸš©';
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    font-size: 12px;
+    line-height: 1;
+    z-index: 3;
+    filter: drop-shadow(0 2px 4px rgba(0,0,0,0.3));
+    animation: flagPop 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.palette-btn.flagged {
+    box-shadow: 0 0 0 2.5px #f59e0b, 0 4px 12px rgba(245, 158, 11, 0.35) !important;
+    border-color: #f59e0b !important;
+}
+@keyframes flagPop {
+    0% { transform: scale(0) rotate(-20deg); }
+    100% { transform: scale(1) rotate(0deg); }
+}
+
+/* Answered in Exam */
+.palette-btn.answered-exam {
+    background: var(--primary-color);
+    color: #ffffff;
+    border-color: var(--primary-color);
+    box-shadow: 0 3px 10px color-mix(in srgb, var(--primary-color) 35%, transparent);
+}
+
+/* Correct in Practice / Post-exam (Sameko Mint) */
+.palette-btn.correct {
+    background: #52b788;
+    color: #ffffff;
+    border-color: #40916c;
+    box-shadow: 0 3px 10px rgba(82, 183, 136, 0.35);
+}
+
+/* Incorrect in Practice / Post-exam (Sameko Coral Pink) */
+.palette-btn.incorrect {
+    background: #eb6b9d;
+    color: #ffffff;
+    border-color: #d84b80;
+    box-shadow: 0 3px 10px rgba(235, 107, 157, 0.35);
+}
+
+/* Unattempted / Skipped Post-exam */
+.palette-btn.unattempted {
+    background: var(--option-bg);
+    color: var(--text-color);
+    border: 1.5px dashed var(--option-border);
+    box-shadow: none;
+    opacity: 0.75;
+}
+
+/* In-progress Multi-choice in Practice mode */
+.palette-btn.in-progress {
+    background: #eff6ff;
+    color: var(--primary-color);
+    border: 2px solid var(--primary-color);
+    box-shadow: 0 2px 6px rgba(59, 142, 200, 0.2);
+}
+body.theme-cyberpunk .palette-btn.in-progress {
+    background: rgba(37, 99, 235, 0.18);
+    color: #60a5fa;
+    border-color: #3b82f6;
+}
+
+/* Question Header Result Badges */
+.badge-q-status {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 9999px;
+    font-size: 0.74em;
+    font-weight: 700;
+    margin-left: 8px;
+    vertical-align: middle;
+}
+.badge-q-correct {
+    background: #dcfce7;
+    color: #15803d;
+    border: 1px solid #86efac;
+}
+.badge-q-incorrect {
+    background: #fee2e2;
+    color: #b91c1c;
+    border: 1px solid #fca5a5;
+}
+.badge-q-unattempted {
+    background: #f1f5f9;
+    color: #475569;
+    border: 1px solid #cbd5e1;
+}
+body.theme-cyberpunk .badge-q-correct {
+    background: rgba(22, 163, 74, 0.2);
+    color: #4ade80;
+    border-color: rgba(74, 222, 128, 0.4);
+}
+body.theme-cyberpunk .badge-q-incorrect {
+    background: rgba(239, 68, 68, 0.2);
+    color: #f87171;
+    border-color: rgba(248, 113, 113, 0.4);
+}
+body.theme-cyberpunk .badge-q-unattempted {
+    background: rgba(100, 116, 139, 0.2);
+    color: #94a3b8;
+    border-color: rgba(148, 163, 184, 0.4);
+}
+
+/* PALETTE LEGEND */
+.palette-legend {
+    font-size: 0.84em;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    padding-top: 14px;
+    border-top: 1px dashed var(--card-border);
+    margin-bottom: 22px;
+}
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 600;
+}
+.legend-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+}
+
+/* Floating FAB for mobile/tablet */
+.floating-palette-fab {
+    display: none;
+    position: fixed;
+    bottom: 22px;
+    right: 20px;
+    z-index: 500;
+    padding: 13px 22px;
+    background: var(--primary-gradient, var(--primary-color));
+    color: #ffffff;
+    border: none;
+    border-radius: 999px;
+    font-weight: 800;
+    font-size: 0.95em;
+    cursor: pointer;
+    box-shadow: 0 8px 25px color-mix(in srgb, var(--primary-color) 40%, transparent);
+    transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.floating-palette-fab:hover {
+    transform: translateY(-3px) scale(1.04);
+    box-shadow: 0 10px 30px color-mix(in srgb, var(--primary-color) 50%, transparent);
+}
+.floating-palette-fab:active {
+    transform: scale(0.96);
+}
+
+@media (min-width: 961px) {
+    .floating-palette-fab,
+    #btn-mobile-palette-toggle {
+        display: none !important;
+    }
+}
+
+@media (max-width: 960px) {
+    .palette-sidebar:not(.mobile-drawer) {
+        display: none !important;
+    }
+    .floating-palette-fab,
+    #btn-mobile-palette-toggle {
+        display: inline-flex !important;
+        align-items: center;
+        gap: 8px;
+    }
+    .palette-sidebar.mobile-drawer {
+        display: block !important;
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        top: auto;
+        max-height: 80vh;
+        z-index: 1100;
+        border-radius: 24px 24px 0 0;
+        box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.35);
+        animation: slideUpDrawer 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+        padding-bottom: max(20px, env(safe-area-inset-bottom, 20px));
+    }
+}
+
+
+
+/* ==========================================================================
+   AZOTA PRO OFFICIAL EXAM MODE & GDPT 2018 3-PART QUESTION FORMATS
+   ========================================================================== */
+.azota-exam-topbar {
+    position: sticky;
+    top: 8px;
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 18px;
+    margin-bottom: 18px;
+    background: var(--card-bg);
+    border: 1.5px solid var(--card-border);
+    border-radius: var(--r-md, 14px);
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+    flex-wrap: wrap;
+}
+
+.azota-exam-topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.azota-official-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 9999px;
+    background: #e0f2fe;
+    color: #0369a1;
+    font-size: 0.78rem;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+}
+
+.azota-exam-title-compact {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--heading-color);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 340px;
+}
+
+.azota-exam-topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.azota-progress-pill {
+    font-family: var(--font-mono, monospace);
+    font-size: 0.85rem;
+    font-weight: 700;
+    padding: 6px 12px;
+    border-radius: 10px;
+    background: var(--option-bg);
+    border: 1px solid var(--card-border);
+    color: var(--text-color);
+}
+
+.btn-azota-submit-top {
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 10px;
+    border: none;
+    background: #0369a1;
+    color: #ffffff;
+    font-weight: 800;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.btn-azota-submit-top:hover {
+    background: #075985;
+    transform: translateY(-1px);
+}
+
+.option:focus-visible,
+.palette-btn:focus-visible,
+.flag-btn:focus-visible,
+.tf-toggle-btn:focus-visible,
+.btn-azota-submit-top:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring, 0 0 0 3px rgba(3, 105, 161, 0.35));
+}
+
+.option {
+    min-height: var(--touch-min, 44px);
+}
+
+.flag-btn {
+    min-height: 40px;
+}
+
+/* GDPT 2018 Part 2: True / False 4-Sub-Item Table */
+.tf-group-table {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.tf-sub-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 16px;
+    background: var(--option-bg);
+    border: 1.5px solid var(--option-border);
+    border-radius: 12px;
+}
+
+.tf-sub-label {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    flex: 1;
+    font-size: 0.96rem;
+    line-height: 1.5;
+    color: var(--text-color);
+}
+
+.tf-sub-letter {
+    font-weight: 800;
+    color: var(--primary-color);
+    min-width: 22px;
+}
+
+.tf-sub-actions {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.tf-toggle-btn {
+    min-width: 68px;
+    min-height: 44px;
+    padding: 6px 12px;
+    border-radius: 10px;
+    border: 1.5px solid var(--option-border);
+    background: var(--card-bg);
+    color: var(--text-color);
+    font-weight: 700;
+    font-size: 0.88rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.tf-toggle-btn:hover {
+    border-color: var(--primary-color);
+}
+
+.tf-toggle-btn.active-true {
+    background: #16a34a;
+    border-color: #15803d;
+    color: #ffffff;
+}
+
+.tf-toggle-btn.active-false {
+    background: #dc2626;
+    border-color: #b91c1c;
+    color: #ffffff;
+}
+
+/* GDPT 2018 Part 3: Short Answer Box */
+.short-answer-input-wrap {
+    margin-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.short-answer-input {
+    width: 100%;
+    max-width: 360px;
+    min-height: 46px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 2px solid var(--option-border);
+    background: var(--card-bg);
+    color: var(--text-color);
+    font-family: var(--font-mono, monospace);
+    font-size: 1.05rem;
+    font-weight: 700;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.short-answer-input:focus {
+    outline: none;
+    border-color: var(--primary-color);
+    box-shadow: var(--focus-ring, 0 0 0 3px rgba(3, 105, 161, 0.35));
+}
+
+.short-answer-hint {
+    font-size: 0.82rem;
+    color: var(--text-color);
+    opacity: 0.75;
+}
+
+@media (max-width: 768px) {
+    .tf-sub-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .tf-sub-actions {
+        justify-content: flex-end;
+    }
+    .palette-sidebar.mobile-drawer .palette-btn {
+        min-width: 44px;
+        min-height: 44px;
+    }
+}

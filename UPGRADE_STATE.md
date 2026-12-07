@@ -31,3 +31,10 @@
 - [x] Báo cáo giáo viên Excel 3 sheet (`exceljs`), biểu đồ phổ điểm & câu sai nhiều nhất, xuất PDF chuẩn Unicode có dấu tiếng Việt
 - [x] Tài liệu `supabase/MIGRATION_GUIDE.md`
 - [x] Phase 4 Gate (`tsc`, `npm test`, `npm run build`, kiểm tra chunk size, commit)
+
+## PHASE 5 (SECURITY AUDIT + AZOTA PRO UI/UX REDESIGN)
+- [x] Phần 1: Vá bảo mật & logic `supabase/schema.sql` (`search_path = public, extensions`, `handle_new_user`, `security_invoker`, `REVOKE` internal RPCs, `submission_reviews` + `get_submission_detail`, `log_proctor_event`, `start_exam` private check, `homework_submissions` & Storage RLS, `supabase_realtime`, `option_order`/`decoded_user_answer`, `fk_exams_class_id`) + đồng bộ `src/shared/db/supabase.ts` (`tsc` 0 errors, `125/125` tests, `vite build` 148.28 KB)
+- [x] Đợt 2.1: Design System (`css/themes.css` WCAG AA tokens), tách gọn `css/components.css` -> `css/exam-mode.css`, `css/classroom.css`, `css/studio.css`, `css/homework.css`, nâng cấp `exam-view.ts` (Official Exam Mode chuẩn Azota, GDPT 2018 3 dạng đề, KaTeX, mobile palette drawer) (`tsc` 0 errors, `125/125` tests, `index-*.js` 153.03 KB)
+- [ ] Đợt 2.2: Nâng cấp Sảnh chính & Cổng vào thi (`lobby-view.ts`: tách rõ Phòng Thi & Lớp Học Azota vs Góc Tự Luyện, luồng PIN/lớp/QR 1-2 chạm trên mobile)
+- [ ] Đợt 2.3: Nâng cấp Quản lý Lớp học & Live Proctoring Dashboard (`classroom-manager.ts`: 3 trạng thái Đã nộp/Đang làm/Chưa thi, viền cảnh báo vi phạm + nút Thu bài ngay, nút Xuất Excel)
+- [ ] Đợt 2.4: Nâng cấp `azota-exam-studio.ts` & `homework-grading-canvas.ts` (Split-view đề gốc + KaTeX preview, thanh công cụ chấm bài nổi rõ hỗ trợ chuột & chạm)

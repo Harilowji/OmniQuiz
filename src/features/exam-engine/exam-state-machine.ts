@@ -186,6 +186,50 @@ export class ExamStateMachine {
   }
 
   /**
+   * Set answer for GDPT 2018 True/False 4-sub-item question (a, b, c, d)
+   */
+  public setTrueFalseAnswer(
+    questionIndex: number,
+    subKey: 'a' | 'b' | 'c' | 'd',
+    value: boolean
+  ): void {
+    if (!this.isRunning() || !this.currentAttempt || !this.currentExam) return;
+    if (!this.currentAttempt.trueFalseAnswers) {
+      this.currentAttempt.trueFalseAnswers = {};
+    }
+    const current = this.currentAttempt.trueFalseAnswers[questionIndex] || {
+      a: null,
+      b: null,
+      c: null,
+      d: null,
+    };
+    current[subKey] = value;
+    this.currentAttempt.trueFalseAnswers[questionIndex] = current;
+    // Also mark answers[questionIndex] non-empty for palette/progress tracking
+    const hasAny = Object.values(current).some((v) => v !== null);
+    this.currentAttempt.answers[questionIndex] = hasAny ? [0] : [];
+    this.recordTimeSpent(questionIndex);
+    this.callbacks?.onAnswerChange(questionIndex, this.currentAttempt.answers[questionIndex]);
+    this.saveToDexie();
+  }
+
+  /**
+   * Set answer for GDPT 2018 Short Answer question
+   */
+  public setShortAnswer(questionIndex: number, value: string): void {
+    if (!this.isRunning() || !this.currentAttempt || !this.currentExam) return;
+    if (!this.currentAttempt.shortAnswers) {
+      this.currentAttempt.shortAnswers = {};
+    }
+    const trimmed = value.trim();
+    this.currentAttempt.shortAnswers[questionIndex] = value;
+    this.currentAttempt.answers[questionIndex] = trimmed.length > 0 ? [0] : [];
+    this.recordTimeSpent(questionIndex);
+    this.callbacks?.onAnswerChange(questionIndex, this.currentAttempt.answers[questionIndex]);
+    this.saveToDexie();
+  }
+
+  /**
    * Toggle question flagged bookmark
    */
   public toggleFlag(questionIndex: number): boolean {

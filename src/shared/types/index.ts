@@ -122,6 +122,8 @@ export interface ExamAttempt {
   timeRemainingSeconds: number;
   totalDurationSeconds: number;
   answers: Record<number, number[]>; // questionIndex -> selected Option Indices
+  trueFalseAnswers?: Record<number, Record<'a' | 'b' | 'c' | 'd', boolean | null>>;
+  shortAnswers?: Record<number, string>;
   flaggedQuestions: number[]; // question indices
   eliminatedOptions: Record<number, number[]>; // questionIndex -> eliminated option indices
   violations: ExamViolation[];

@@ -15,12 +15,94 @@
     --r-pill: 9999px;
     --border-radius: 22px;
     --font-brand: 'Fredoka', 'Quicksand', cursive, sans-serif;
-    --font-family: 'Nunito', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-family: 'Inter', 'Nunito', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
     --header-height: 56px;
     --card-border: #bce2f5;
     --border: var(--card-border);
     --border-color: var(--card-border);
+
+    /* Azota Pro Design System Tokens (Spacing, Scale, Touch, Semantic States) */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --space-8: 32px;
+    --touch-min: 44px;
+    --text-xs: 0.75rem;
+    --text-sm: 0.875rem;
+    --text-base: 1rem;
+    --text-lg: 1.125rem;
+    --text-xl: 1.25rem;
+    --status-answered-bg: #dbeafe;
+    --status-answered-border: #2563eb;
+    --status-answered-text: #1e40af;
+    --status-flagged-bg: #fef3c7;
+    --status-flagged-border: #d97706;
+    --status-flagged-text: #92400e;
+    --status-warning-bg: #fee2e2;
+    --status-warning-border: #dc2626;
+    --status-warning-text: #991b1b;
+    --focus-ring: 0 0 0 3px rgba(3, 105, 161, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* ==========================================================================
+   AZOTA PRO OFFICIAL EXAM MODE (Flat, WCAG AA+ High Contrast, Zero Distraction)
+   ========================================================================== */
+body.azota-official-exam {
+    --bg-gradient: #f1f5f9;
+    --text-color: #0f172a;
+    --heading-color: #0c4a6e;
+    --card-bg: #ffffff;
+    --card-border: #cbd5e1;
+    --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    --option-bg: #f8fafc;
+    --option-hover-bg: #e0f2fe;
+    --option-border: #cbd5e1;
+    --primary-color: #0369a1;
+    --primary-hover: #075985;
+    --primary-gradient: linear-gradient(135deg, #0369a1 0%, #0284c7 100%);
+    --stats-bg: #ffffff;
+    --font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+body.azota-official-exam::before,
+body.azota-official-exam .app-bg-video,
+body.azota-official-exam .app-bg-still,
+body.azota-official-exam .bg-ambient-canvas,
+body.azota-official-exam #anime-mascot-widget,
+body.azota-official-exam .anime-mascot-widget {
+    display: none !important;
+}
+
+body.azota-official-exam.theme-cyberpunk,
+body.azota-official-exam.theme-kawaii-dark,
+body.azota-official-exam.theme-nord,
+body.azota-official-exam.theme-dracula,
+body.azota-official-exam.theme-monokai {
+    --bg-gradient: #0f172a;
+    --text-color: #f8fafc;
+    --heading-color: #e2e8f0;
+    --card-bg: #1e293b;
+    --card-border: #334155;
+    --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    --option-bg: #0f172a;
+    --option-hover-bg: #1e3a5f;
+    --option-border: #475569;
+    --primary-color: #38bdf8;
+    --primary-hover: #0ea5e9;
+    --stats-bg: #1e293b;
 }
 
 /* Animated Video Background System (Sameko Gaming Live Wallpaper) */

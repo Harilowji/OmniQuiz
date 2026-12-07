@@ -1,0 +1,100 @@
+﻿/* css/classroom.css - Azota Classroom Roster, PIN Entry & Live Proctoring */
+/* ================= ZONE 3: JOIN ROOM PIN CARD ================= */
+.join-pin-box {
+    background: var(--option-bg);
+    border: 2px solid var(--option-border);
+    border-radius: var(--r-lg, 24px);
+    padding: 26px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.join-pin-box:hover {
+    border-color: var(--primary-color);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--primary-color) 16%, transparent);
+    transform: translateY(-2px);
+}
+.join-pin-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+.join-pin-icon {
+    font-size: 1.6em;
+    background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+    border: 1.5px solid color-mix(in srgb, var(--primary-color) 25%, transparent);
+    width: 48px;
+    height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 16px;
+}
+.join-pin-title {
+    font-family: var(--font-brand, 'Fredoka', cursive);
+    font-size: 1.25em;
+    font-weight: 600;
+    color: var(--heading-color);
+}
+.join-pin-subtitle {
+    font-size: 0.85em;
+    opacity: 0.78;
+}
+.join-pin-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.join-pin-input-big {
+    font-size: 1.25em !important;
+    font-weight: 700 !important;
+    letter-spacing: 3px !important;
+    text-align: center !important;
+    text-transform: uppercase !important;
+}
+
+
+/* ================= PHASE 4: HOST ROOM & LEADERBOARD MODALS ================= */
+.host-room-card, .leaderboard-modal-card {
+    max-width: 600px;
+    width: 92vw;
+}
+.host-pin-display-box {
+    background: rgba(37, 99, 235, 0.08);
+    border: 2px dashed var(--primary-color);
+    border-radius: 16px;
+    padding: 24px 16px;
+    text-align: center;
+    margin: 16px 0;
+}
+.host-display-pin {
+    font-size: 2.6em;
+    font-weight: 800;
+    letter-spacing: 6px;
+    color: var(--primary-color);
+    margin: 6px 0;
+}
+.leaderboard-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 14px;
+    font-size: 0.9em;
+}
+.leaderboard-table th {
+    background: var(--option-bg);
+    padding: 10px 12px;
+    text-align: left;
+    border-bottom: 1.5px solid var(--card-border);
+    color: var(--heading-color);
+    font-weight: 700;
+}
+.leaderboard-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--card-border);
+}
+.leaderboard-table tr:hover td {
+    background: var(--option-hover-bg);
+}
+
