@@ -98,3 +98,65 @@
     background: var(--option-hover-bg);
 }
 
+
+
+/* ==========================================================================
+   AZOTA PRO LOBBY DUAL-ZONE & 1-TAP MOBILE ENTRY
+   ========================================================================== */
+.lobby-zone-switcher {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+    padding: 4px;
+    background: var(--option-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 12px;
+}
+
+.lobby-zone-tab {
+    min-height: var(--touch-min, 44px);
+    padding: 6px 14px;
+    border-radius: 9px;
+    border: none;
+    background: transparent;
+    color: var(--text-color);
+    font-weight: 700;
+    font-size: 0.88rem;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.lobby-zone-tab.active {
+    background: var(--primary-color);
+    color: #ffffff;
+}
+
+.bento-card.azota-zone-card {
+    border: 2px solid color-mix(in srgb, var(--primary-color) 45%, var(--card-border));
+}
+
+.quick-roster-row {
+    display: flex;
+    gap: 8px;
+    margin: 8px 0;
+    flex-wrap: wrap;
+}
+
+.btn-quick-qr-join {
+    min-height: var(--touch-min, 44px);
+    width: 100%;
+    justify-content: center;
+    font-size: 0.9rem;
+}
+
+@media (max-width: 600px) {
+    .otp-digit {
+        min-width: 42px;
+        min-height: 46px;
+    }
+    .btn-join-room-cta {
+        min-height: 48px;
+        font-size: 1rem;
+    }
+}

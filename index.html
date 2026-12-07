@@ -180,18 +180,23 @@
 
                 <div id="upload-section" class="upload-studio-card">
                     <div class="studio-header">
-                        <div class="studio-badge">✨ CBT Studio 2.0</div>
+                        <div class="studio-badge">✨ CBT Studio 2.0 • Azota Pro</div>
                         <h2 id="txt-upload-title" class="studio-title">
-                            Khởi tạo đề thi hoặc Khám phá kho đề tuyển chọn
+                            Phòng Thi Trực Tuyến & Không Gian Tự Luyện
                         </h2>
                         <p id="txt-upload-prompt" class="studio-subtitle">
-                            Hệ thống khảo thí điện tử thế hệ mới • Hỗ trợ tải file <strong>.PDF</strong> (Auto-crop), <strong>.DOCX</strong>, <strong>.TXT</strong> và đồng bộ đám mây
+                            Chuẩn khảo thí <strong>Azota Pro</strong> • Tải đề <strong>.PDF / .DOCX</strong>, vào phòng thi bằng PIN/Lớp/QR hoặc luyện đề thông minh
                         </p>
+                        <div class="lobby-zone-switcher" id="lobby-zone-switcher" role="tablist" aria-label="Chuyển khu vực sảnh chính">
+                            <button type="button" role="tab" class="lobby-zone-tab active" data-zone="all" aria-selected="true">🌐 Tất cả</button>
+                            <button type="button" role="tab" class="lobby-zone-tab" data-zone="azota" aria-selected="false">🛡️ Phòng Thi & Lớp Học (Azota)</button>
+                            <button type="button" role="tab" class="lobby-zone-tab" data-zone="study" aria-selected="false">📚 Góc Tự Luyện</button>
+                        </div>
                     </div>
 
-                    <div class="lobby-bento-grid">
+                    <div class="lobby-bento-grid" id="lobby-bento-grid">
                         <!-- Bento 1: File Dropzone Box -->
-                        <div class="bento-card bento-upload" id="dropzone-area">
+                        <div class="bento-card bento-upload" data-lobby-zone="study" id="dropzone-area">
                             <div class="dropzone-icon-ring">
                                 <span class="dropzone-icon">📂</span>
                             </div>
@@ -224,7 +229,7 @@
                         </div>
 
                         <!-- Bento 2: Curated Subject Bank & Gallery Trigger -->
-                        <div class="bento-card bento-samples">
+                        <div class="bento-card bento-samples" data-lobby-zone="study">
                             <div class="bento-card-header">
                                 <div class="bento-card-icon">📚</div>
                                 <div>
@@ -267,12 +272,12 @@
                         </div>
 
                         <!-- Bento 3: Join Room PIN with 6 Discrete OTP Input Boxes -->
-                        <div class="bento-card bento-room">
+                        <div class="bento-card bento-room azota-zone-card" data-lobby-zone="azota">
                             <div class="bento-card-header">
                                 <div class="bento-card-icon">🔑</div>
                                 <div>
-                                    <h3 class="bento-card-title" id="txt-join-pin-title">Phòng thi trực tuyến</h3>
-                                    <p class="bento-card-subtitle" id="txt-join-pin-subtitle">Nhập mã PIN 6 số do giáo viên cung cấp</p>
+                                    <h3 class="bento-card-title" id="txt-join-pin-title">Phòng thi & Lớp học (Azota)</h3>
+                                    <p class="bento-card-subtitle" id="txt-join-pin-subtitle">Nhập mã PIN 6 số, chọn tên từ lớp hoặc dán link/QR</p>
                                 </div>
                             </div>
 
@@ -288,6 +293,15 @@
                                 </div>
                                 <input type="hidden" id="input-join-pin" value="">
 
+                                <div class="quick-roster-row">
+                                    <select class="custom-select join-text-input" id="select-roster-student" aria-label="Chọn nhanh tên từ danh sách lớp" style="display: none;">
+                                        <option value="">-- Chọn tên học sinh trong lớp --</option>
+                                    </select>
+                                    <button type="button" class="btn-action btn-quick-qr-join" id="btn-lobby-paste-share" title="Dán link đề thi hoặc quét QR">
+                                        📷 Dán Link / QR
+                                    </button>
+                                </div>
+
                                 <div class="join-inputs-row">
                                     <input type="text" class="custom-select join-text-input" id="input-join-name" placeholder="Họ và tên thí sinh..." maxlength="50" autocomplete="name">
                                     <input type="text" class="custom-select join-text-input" id="input-join-sbd" placeholder="SBD / Lớp (tùy chọn)..." maxlength="30">
@@ -300,7 +314,7 @@
                         </div>
 
                         <!-- Bento 4: Student Guild Card & Dojo / Arena Hub -->
-                        <div class="bento-card bento-guild" id="guild-card-container">
+                        <div class="bento-card bento-guild" data-lobby-zone="study" id="guild-card-container">
                             <!-- Injected dynamically by guildCardManager.renderTo -->
                         </div>
                     </div>

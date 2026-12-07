@@ -29,6 +29,8 @@ export class LobbyView {
     this.bindSampleGalleryModal();
     this.bindPinJoin();
     this.bindGuildCard();
+    this.bindAzotaLobbyTabs();
+    this.bindQuickQrAndRoster();
   }
 
   public show(): void {
@@ -466,6 +468,72 @@ export class LobbyView {
         } else {
           const firstDigit = document.getElementById('pin-digit-1');
           if (firstDigit) (firstDigit as HTMLInputElement).focus();
+        }
+      }
+    });
+  }
+
+  /**
+   * Phase 5 (Đợt 2.2): Switch cleanly between Azota Official Lobby and Self-Study Hub
+   */
+  private bindAzotaLobbyTabs(): void {
+    const tabs = document.querySelectorAll<HTMLButtonElement>('.lobby-zone-tab');
+    const cards = document.querySelectorAll<HTMLElement>('[data-lobby-zone]');
+    if (!tabs.length || !cards.length) return;
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const target = tab.getAttribute('data-zone') || 'all';
+        tabs.forEach((t) => {
+          const active = t === tab;
+          t.classList.toggle('active', active);
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        cards.forEach((card) => {
+          const zone = card.getAttribute('data-lobby-zone');
+          card.style.display = target === 'all' || zone === target ? '' : 'none';
+        });
+      });
+    });
+  }
+
+  /**
+   * Phase 5 (Đợt 2.2): 1-2 tap QR/Share Link paste & roster selection
+   */
+  private bindQuickQrAndRoster(): void {
+    const btnPasteShare = document.getElementById('btn-lobby-paste-share');
+    btnPasteShare?.addEventListener('click', async () => {
+      let raw = '';
+      try {
+        if (navigator.clipboard?.readText) {
+          raw = (await navigator.clipboard.readText()).trim();
+        }
+      } catch {
+        // Clipboard permission denied; fall back to prompt
+      }
+      if (!raw) {
+        raw = (window.prompt('Dán mã PIN 6 số hoặc đường link chia sẻ (?pin=... / ?share=...):') || '').trim();
+      }
+      if (!raw) return;
+
+      const pinMatch = raw.match(/(?:pin=|^)(\d{6})(?:$|&)/i);
+      if (pinMatch && pinMatch[1]) {
+        this.fillPinInputs(pinMatch[1]);
+        const nameInput = document.getElementById('input-join-name') as HTMLInputElement | null;
+        nameInput?.focus();
+        return;
+      }
+
+      const shareMatch = raw.match(/(?:share=|#share=)([A-Za-z0-9_-]+)/);
+      const payload = shareMatch?.[1] || raw;
+      if (payload.length > 20) {
+        const { shareExamLinkService } = await import('../classroom/share-exam-link');
+        const decoded = await shareExamLinkService.decodeShareableExam(payload);
+        if (decoded) {
+          const app = (window as unknown as { OmniQuizAppInstance?: { openExamSetupModal: (e: typeof decoded) => void } }).OmniQuizAppInstance;
+          app?.openExamSetupModal(decoded);
+        } else {
+          alert('Link hoặc mã chia sẻ không hợp lệ.');
         }
       }
     });
