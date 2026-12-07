@@ -808,3 +808,16 @@ body.theme-cyberpunk .badge-q-unattempted {
         min-height: 44px;
     }
 }
+
+/* Web Desktop Reading Ergonomics (UI/UX Pro Max) */
+.q-text,
+.passage-content {
+    max-width: 72ch;
+}
+
+@media (min-width: 1024px) {
+    .azota-exam-topbar {
+        top: 12px;
+        padding: 12px 22px;
+    }
+}

@@ -31,10 +31,34 @@ body {
     max-width: 100%;
 }
 
-/* Chống tràn viền ngang tuyệt đối */
+/* Chống tràn viền ngang tuyệt đối & bảo toàn position: sticky trên Web */
 html, body {
     max-width: 100%;
     overflow-x: hidden;
+}
+
+@supports (overflow-x: clip) {
+    html, body {
+        overflow-x: clip;
+    }
+}
+
+html {
+    scroll-padding-top: calc(var(--header-height, 56px) + 28px);
+}
+
+button, [role="button"], select, summary, a {
+    cursor: pointer;
+}
+
+button:focus-visible,
+[role="button"]:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring, 0 0 0 3px rgba(3, 105, 161, 0.35));
 }
 
 /* Scale mặc định 110% cho màn hình máy tính và máy tính bảng (>= 768px) */

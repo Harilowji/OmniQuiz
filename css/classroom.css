@@ -305,3 +305,13 @@
     background: #dc2626;
     color: #ffffff;
 }
+
+/* Web Desktop Bento Grid Alignment & Hover Elevation */
+@media (min-width: 1024px) {
+    .lobby-bento-grid {
+        gap: 20px;
+    }
+    .lobby-bento-grid .bento-card:only-of-type {
+        grid-column: 1 / -1;
+    }
+}
