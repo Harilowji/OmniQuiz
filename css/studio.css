@@ -1255,3 +1255,37 @@ textarea:focus-visible,
     box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.35) !important;
 }
 
+
+
+/* ==========================================================================
+   AZOTA EXAM STUDIO SPLIT-VIEW & SCROLL HYGIENE
+   ========================================================================== */
+.studio-modal-card {
+    max-width: 1280px;
+    width: 96vw;
+    height: 92vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.studio-body-split {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.studio-qlist-pane,
+.studio-form-pane,
+.split-source-pane,
+.split-editor-pane {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+@media (max-width: 900px) {
+    .studio-body-split {
+        overflow-y: auto;
+    }
+}

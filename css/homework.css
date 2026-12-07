@@ -1,2 +1,93 @@
 ﻿/* css/homework.css - Azota Homework Submissions & Canvas Grading Toolbar */
 
+
+.hw-grading-modal {
+    width: 96vw;
+    max-width: 1180px;
+    height: 92vh;
+    display: flex;
+    flex-direction: column;
+    padding: 16px;
+    background: #0f172a;
+    border-radius: 16px;
+    border: 1.5px solid rgba(56, 189, 248, 0.35);
+    gap: 10px;
+}
+
+.hw-grading-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.hw-grading-toolbar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.hw-tool-btn {
+    min-height: 44px;
+    padding: 6px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    background: rgba(30, 41, 59, 0.9);
+    color: #f8fafc;
+    font-weight: 700;
+    font-size: 0.85rem;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.15s ease;
+    touch-action: manipulation;
+}
+
+.hw-tool-btn:hover {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.15);
+}
+
+.hw-tool-btn.active {
+    background: #0284c7;
+    border-color: #38bdf8;
+    color: #ffffff;
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
+}
+
+.hw-canvas-stage {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #020617;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    position: relative;
+}
+
+.hw-grading-footer {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.hw-score-input {
+    width: 96px;
+    min-height: 44px;
+    margin-left: 6px;
+    font-family: var(--font-mono, monospace);
+    font-weight: 800;
+    font-size: 1rem;
+    text-align: center;
+}

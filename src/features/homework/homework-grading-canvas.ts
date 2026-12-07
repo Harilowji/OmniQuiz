@@ -139,35 +139,35 @@ export class HomeworkGradingCanvasModal {
 
     const maxScore = opts.maxScore ?? 10;
     modal.innerHTML = `
-      <div class="modal-content" style="width: 96vw; max-width: 1120px; height: 92vh; display: flex; flex-direction: column; padding: 16px; background: #0f172a; border-radius: 16px; border: 1px solid rgba(56, 189, 248, 0.35);">
-        <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.1); flex-wrap: wrap; gap: 8px;">
-          <strong style="color: #f8fafc;">✍️ Chấm Bài Tự Luận: ${opts.studentName.replace(/[<>&"]/g, '')}</strong>
-          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-            <button type="button" class="btn-action btn-primary" data-tool="pen">✏️ Bút đỏ</button>
-            <button type="button" class="btn-action" id="btn-hw-pen-size">Nét: 4px</button>
-            <button type="button" class="btn-action" data-tool="check" style="color: #22c55e;">✓ Đúng</button>
-            <button type="button" class="btn-action" data-tool="cross" style="color: #ef4444;">✗ Sai</button>
-            <button type="button" class="btn-action" data-tool="text">💬 Chữ nhận xét</button>
-            <button type="button" class="btn-action" data-tool="pan">✋ Kéo</button>
-            <button type="button" class="btn-action" id="btn-hw-rotate">↻ Xoay 90°</button>
-            <button type="button" class="btn-action" id="btn-hw-zoom-in">🔍+</button>
-            <button type="button" class="btn-action" id="btn-hw-zoom-out">🔍-</button>
-            <button type="button" class="btn-action" id="btn-hw-undo">↩ Undo</button>
-            <button type="button" class="btn-action" id="btn-hw-redo">↪ Redo</button>
-            <button type="button" class="btn-action btn-del" id="btn-hw-close">✕</button>
+      <div class="modal-content hw-grading-modal">
+        <div class="hw-grading-header">
+          <strong style="color: #f8fafc; font-size: 1.05rem;">✍️ Chấm Bài Tự Luận: ${opts.studentName.replace(/[<>&"]/g, '')}</strong>
+          <div class="hw-grading-toolbar">
+            <button type="button" class="hw-tool-btn active" data-tool="pen">✏️ Bút đỏ</button>
+            <button type="button" class="hw-tool-btn" id="btn-hw-pen-size">Nét: 4px</button>
+            <button type="button" class="hw-tool-btn" data-tool="check" style="color: #4ade80;">✓ Đúng</button>
+            <button type="button" class="hw-tool-btn" data-tool="cross" style="color: #f87171;">✗ Sai</button>
+            <button type="button" class="hw-tool-btn" data-tool="text">💬 Chữ nhận xét</button>
+            <button type="button" class="hw-tool-btn" data-tool="pan">✋ Kéo</button>
+            <button type="button" class="hw-tool-btn" id="btn-hw-rotate">↻ Xoay 90°</button>
+            <button type="button" class="hw-tool-btn" id="btn-hw-zoom-in">🔍+</button>
+            <button type="button" class="hw-tool-btn" id="btn-hw-zoom-out">🔍-</button>
+            <button type="button" class="hw-tool-btn" id="btn-hw-undo">↩ Undo</button>
+            <button type="button" class="hw-tool-btn" id="btn-hw-redo">↪ Redo</button>
+            <button type="button" class="hw-tool-btn btn-del" id="btn-hw-close">✕</button>
           </div>
         </div>
 
-        <div style="flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center; background: #020617; margin: 10px 0; border-radius: 12px; position: relative;">
+        <div class="hw-canvas-stage">
           <canvas id="hw-grading-canvas" style="touch-action: none; cursor: crosshair; max-width: 100%;"></canvas>
         </div>
 
-        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.1);">
-          <label style="color: #cbd5e1; font-size: 0.9rem;">Điểm (/${maxScore}):
-            <input type="number" id="hw-score-input" min="0" max="${maxScore}" step="0.25" value="${maxScore}" class="custom-select" style="width: 90px; margin-left: 6px;">
+        <div class="hw-grading-footer">
+          <label style="color: #cbd5e1; font-size: 0.92rem; font-weight: 700;">Điểm (/${maxScore}):
+            <input type="number" id="hw-score-input" min="0" max="${maxScore}" step="0.25" value="${maxScore}" class="custom-select hw-score-input">
           </label>
-          <input type="text" id="hw-comment-input" placeholder="Nhập lời nhận xét tổng quan..." class="custom-select" style="flex: 1; min-width: 220px;">
-          <button type="button" id="btn-hw-save-grade" class="btn-action btn-primary">💾 Lưu & Trả Điểm</button>
+          <input type="text" id="hw-comment-input" placeholder="Nhập lời nhận xét tổng quan..." class="custom-select" style="flex: 1; min-width: 220px; min-height: 44px;">
+          <button type="button" id="btn-hw-save-grade" class="btn-action btn-primary" style="min-height: 44px;">💾 Lưu & Trả Điểm</button>
         </div>
       </div>
     `;
@@ -317,8 +317,10 @@ export class HomeworkGradingCanvasModal {
     modal.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.activeTool = (btn.dataset.tool as GradingTool) || 'pen';
-        modal!.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.classList.remove('btn-primary'));
-        btn.classList.add('btn-primary');
+        modal!.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => {
+          b.classList.remove('btn-primary', 'active');
+        });
+        btn.classList.add('btn-primary', 'active');
       });
     });
 
