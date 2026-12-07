@@ -151,16 +151,11 @@ export class ProctoringService {
 
     this.violations.push(violation);
 
-    // Pause exam timer immediately
-    this.callbacks?.onTimerPause();
-
     if (tier === 1) {
       this.callbacks?.onTier1Warning(violation);
     } else if (tier === 2) {
       this.callbacks?.onTier2Modal(violation, () => {
-        this.requestFullscreen().then(() => {
-          this.callbacks?.onTimerResume();
-        });
+        void this.requestFullscreen();
       });
     } else {
       // Tier 3: Complete disqualification and freeze

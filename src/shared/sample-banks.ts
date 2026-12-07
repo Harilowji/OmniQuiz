@@ -1,19 +1,9 @@
 /**
  * src/shared/sample-banks.ts - Built-in Multi-Subject Sample Question Banks
- * Zero-Regression: Standardized JSON fixtures for all 9 subjects, 100% strictly typed.
+ * Uses dynamic imports for JSON fixtures so the main entry bundle stays lean.
  */
 
 import type { Exam, Question, QuestionType } from './types';
-
-import chem12Json from './fixtures/chem_12.json';
-import chem40Json from './fixtures/chem_40_pdf.json';
-import englishThptJson from './fixtures/english_thpt.json';
-import informatics10Json from './fixtures/informatics_10.json';
-import math50Json from './fixtures/math_50.json';
-import physics12Json from './fixtures/physics_12.json';
-import quick5Json from './fixtures/quick_5.json';
-import satMathJson from './fixtures/sat_math.json';
-import social12Json from './fixtures/social_12.json';
 
 interface RawFixtureQuestion {
   id: string;
@@ -68,6 +58,29 @@ export const SAMPLE_PIN_MAP: Record<string, string> = {
   quick_5: '109209',
 };
 
+export interface SampleExamMeta {
+  key: string;
+  pin: string;
+}
+
+export const SAMPLE_EXAM_METADATA: SampleExamMeta[] = Object.entries(SAMPLE_PIN_MAP).map(
+  ([key, pin]) => ({ key, pin })
+);
+
+const SAMPLE_LOADERS: Record<string, () => Promise<{ default: RawFixtureExam }>> = {
+  informatics_10: () => import('./fixtures/informatics_10.json'),
+  chem_40_pdf: () => import('./fixtures/chem_40_pdf.json'),
+  math_50: () => import('./fixtures/math_50.json'),
+  sat_math: () => import('./fixtures/sat_math.json'),
+  physics_12: () => import('./fixtures/physics_12.json'),
+  chem_12: () => import('./fixtures/chem_12.json'),
+  english_thpt: () => import('./fixtures/english_thpt.json'),
+  social_12: () => import('./fixtures/social_12.json'),
+  quick_5: () => import('./fixtures/quick_5.json'),
+};
+
+const loadedCache = new Map<string, Exam>();
+
 function transformFixtureToExam(raw: RawFixtureExam, customPin?: string): Exam {
   const questions: Question[] = raw.questions.map((q) => ({
     id: q.id,
@@ -103,36 +116,37 @@ function transformFixtureToExam(raw: RawFixtureExam, customPin?: string): Exam {
   };
 }
 
-export const SAMPLE_EXAMS_MAP: Record<string, Exam> = {
-  informatics_10: transformFixtureToExam(informatics10Json, '101201'),
-  chem_40_pdf: transformFixtureToExam(chem40Json, '102202'),
-  math_50: transformFixtureToExam(math50Json, '103203'),
-  sat_math: transformFixtureToExam(satMathJson, '104204'),
-  physics_12: transformFixtureToExam(physics12Json, '105205'),
-  chem_12: transformFixtureToExam(chem12Json, '106206'),
-  english_thpt: transformFixtureToExam(englishThptJson, '107207'),
-  social_12: transformFixtureToExam(social12Json, '108208'),
-  quick_5: transformFixtureToExam(quick5Json, '109209'),
-};
-
 /**
- * Return collection of ready-to-use Exam objects for initial Dexie database seeding
+ * Lazy-load a specific sample exam by its identifier key
  */
-export function getPreloadedSampleExams(): Exam[] {
-  return Object.values(SAMPLE_EXAMS_MAP);
+export async function getSampleExamByKey(key: string): Promise<Exam | undefined> {
+  const cached = loadedCache.get(key);
+  if (cached) return cached;
+
+  const loader = SAMPLE_LOADERS[key];
+  if (!loader) return undefined;
+
+  const mod = await loader();
+  const exam = transformFixtureToExam(mod.default, SAMPLE_PIN_MAP[key]);
+  loadedCache.set(key, exam);
+  return exam;
 }
 
 /**
- * Get a specific sample exam by its identifier key
+ * Lazy-load all sample exams (used on demand when seeding or browsing banks)
  */
-export function getSampleExamByKey(key: string): Exam | undefined {
-  return SAMPLE_EXAMS_MAP[key];
+export async function getPreloadedSampleExams(): Promise<Exam[]> {
+  const keys = Object.keys(SAMPLE_LOADERS);
+  const loaded = await Promise.all(keys.map((k) => getSampleExamByKey(k)));
+  return loaded.filter((e): e is Exam => e !== undefined);
 }
 
 /**
- * Find a sample exam by its 6-digit room PIN code
+ * Find a sample exam by its 6-digit room PIN code (loads only the matching fixture)
  */
-export function findSampleExamByPin(pin: string): Exam | undefined {
+export async function findSampleExamByPin(pin: string): Promise<Exam | undefined> {
   const cleanPin = pin.trim().toUpperCase();
-  return Object.values(SAMPLE_EXAMS_MAP).find((e) => e.roomCode === cleanPin);
+  const entry = Object.entries(SAMPLE_PIN_MAP).find(([, p]) => p === cleanPin);
+  if (!entry) return undefined;
+  return getSampleExamByKey(entry[0]);
 }

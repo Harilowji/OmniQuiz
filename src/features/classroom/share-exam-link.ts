@@ -4,10 +4,11 @@
  * Enables instant 1-tap exam sharing without requiring cloud databases or file uploads.
  */
 
-import JSZip from 'jszip';
 import { Exam } from '../../shared/types';
 import { animeMascot } from '../mascot/anime-mascot';
 import { soundEngine } from '../../shared/audio/sound-engine';
+import { renderQrToCanvas } from '../../shared/components/qr-renderer';
+import { escapeHtml } from '../../shared/security/sanitizer';
 
 export interface CompactQuestionPayload {
   x: string; // text
@@ -48,6 +49,7 @@ export class ShareExamLinkService {
 
     try {
       // Use JSZip for high-ratio DEFLATE compression
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       zip.file('e.json', jsonStr);
       const compressedB64 = await zip.generateAsync({
@@ -75,6 +77,7 @@ export class ShareExamLinkService {
 
       // Attempt 1: Unzip via JSZip
       try {
+        const { default: JSZip } = await import('jszip');
         const zip = await JSZip.loadAsync(decodedRaw, { base64: true });
         const file = zip.file('e.json');
         if (file) {
@@ -147,131 +150,10 @@ export class ShareExamLinkService {
   }
 
   /**
-   * Pure TypeScript Canvas QR Code Matrix Generator
-   * Generates standard QR Code (Version 1-14, Error Correction L/M)
+   * Real ISO/IEC 18004 QR Code Generator powered by `qrcode`
    */
   public renderQrCode(canvas: HTMLCanvasElement, text: string, size: number = 240): void {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    canvas.width = size;
-    canvas.height = size;
-
-    // Draw clean background
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, size, size);
-
-    // Calculate matrix size and draw pattern
-    const matrix = this.generateQrMatrix(text);
-    const moduleCount = matrix.length;
-    const padding = 12;
-    const availableSize = size - padding * 2;
-    const cellSize = availableSize / moduleCount;
-
-    ctx.fillStyle = '#1e1b4b'; // Deep Indigo Anime style
-    for (let r = 0; r < moduleCount; r++) {
-      const row = matrix[r];
-      if (!row) continue;
-      for (let c = 0; c < moduleCount; c++) {
-        if (row[c]) {
-          const x = Math.round(padding + c * cellSize);
-          const y = Math.round(padding + r * cellSize);
-          const w = Math.ceil(cellSize);
-          const h = Math.ceil(cellSize);
-          ctx.fillRect(x, y, w, h);
-        }
-      }
-    }
-
-    // Draw center anime logo badge
-    const badgeSize = Math.round(size * 0.18);
-    const badgeX = Math.round((size - badgeSize) / 2);
-    const badgeY = Math.round((size - badgeSize) / 2);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(badgeX - 2, badgeY - 2, badgeSize + 4, badgeSize + 4);
-    ctx.fillStyle = '#6366f1';
-    ctx.fillRect(badgeX, badgeY, badgeSize, badgeSize);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `bold ${Math.round(badgeSize * 0.55)}px sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('🌸', badgeX + badgeSize / 2, badgeY + badgeSize / 2);
-  }
-
-  /**
-   * Lightweight matrix generator for QR pattern
-   */
-  private generateQrMatrix(text: string): boolean[][] {
-    // Choose size based on text length: 25x25 (v2), 29x29 (v3), 33x33 (v4), 37x37 (v5), 45x45
-    let dim = 29;
-    if (text.length > 500) dim = 41;
-    else if (text.length > 250) dim = 37;
-    else if (text.length > 100) dim = 33;
-
-    const m: boolean[][] = Array.from({ length: dim }, () => Array(dim).fill(false));
-
-    // Finder patterns
-    const addFinder = (row: number, col: number) => {
-      for (let r = 0; r < 7; r++) {
-        const targetRow = m[row + r];
-        if (!targetRow) continue;
-        for (let c = 0; c < 7; c++) {
-          if (
-            r === 0 ||
-            r === 6 ||
-            c === 0 ||
-            c === 6 ||
-            (r >= 2 && r <= 4 && c >= 2 && c <= 4)
-          ) {
-            targetRow[col + c] = true;
-          }
-        }
-      }
-    };
-
-    addFinder(0, 0);
-    addFinder(0, dim - 7);
-    addFinder(dim - 7, 0);
-
-    // Timing lines
-    const timingRow6 = m[6];
-    for (let i = 8; i < dim - 8; i++) {
-      if (timingRow6) timingRow6[i] = i % 2 === 0;
-      const colRow = m[i];
-      if (colRow) colRow[6] = i % 2 === 0;
-    }
-
-    // Fill data pseudo-scramble based on character hash
-    let hash = 0;
-    for (let i = 0; i < text.length; i++) {
-      hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
-    }
-
-    let seed = hash;
-    const lcg = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return (seed >>> 16) / 65536;
-    };
-
-    for (let r = 0; r < dim; r++) {
-      const row = m[r];
-      if (!row) continue;
-      for (let c = 0; c < dim; c++) {
-        // Skip finder areas
-        const inFinder1 = r < 8 && c < 8;
-        const inFinder2 = r < 8 && c >= dim - 8;
-        const inFinder3 = r >= dim - 8 && c < 8;
-        const inTiming = r === 6 || c === 6;
-
-        if (!inFinder1 && !inFinder2 && !inFinder3 && !inTiming) {
-          row[c] = lcg() > 0.48;
-        }
-      }
-    }
-
-    return m;
+    void renderQrToCanvas(canvas, text, size);
   }
 
   /**
@@ -287,6 +169,10 @@ export class ShareExamLinkService {
       document.body.appendChild(modal);
     }
 
+    const roomCode = (exam.roomCode || exam.id || '000000').toString().trim();
+    const origin = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : 'https://omniquiz.app/';
+    const officialUrl = `${origin}?room=${encodeURIComponent(roomCode)}`;
+
     modal.innerHTML = `
       <div class="modal-content share-modal-card">
         <div class="share-modal-header">
@@ -294,7 +180,7 @@ export class ShareExamLinkService {
             <span class="share-modal-icon">🔗</span>
             <div>
               <h2 class="share-modal-title">Chia Sẻ Đề Thi 1-Chạm</h2>
-              <p class="share-modal-subtitle">Gửi link hoặc mã QR cho học sinh / bạn bè làm ngay trên điện thoại và máy tính</p>
+              <p class="share-modal-subtitle">Chọn chế độ Phòng thi bảo mật (Azota) hoặc Tự luyện nhanh offline</p>
             </div>
           </div>
           <button type="button" class="btn-action btn-del" id="btn-close-share-modal">✕</button>
@@ -304,15 +190,28 @@ export class ShareExamLinkService {
           <div class="share-exam-badge">
             <span class="badge-icon">📝</span>
             <div class="badge-info">
-              <strong>${exam.title}</strong>
-              <small>${exam.questions.length} câu hỏi • ${exam.durationMinutes} phút • ${exam.subject}</small>
+              <strong>${escapeHtml(exam.title)}</strong>
+              <small>${exam.questions.length} câu hỏi • ${exam.durationMinutes} phút • ${escapeHtml(exam.subject)}</small>
             </div>
+          </div>
+
+          <div style="display: flex; gap: 8px; margin: 12px 0;">
+            <button type="button" class="btn-action btn-primary" id="tab-share-official" style="flex: 1; justify-content: center;">
+              🛡️ Phòng Thi Bảo Mật (Azota)
+            </button>
+            <button type="button" class="btn-action" id="tab-share-offline" style="flex: 1; justify-content: center;">
+              ⚡ Tự Luyện Nhanh (Offline)
+            </button>
+          </div>
+
+          <div id="share-mode-banner" style="background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); color: #34d399; border-radius: 10px; padding: 8px 12px; font-size: 0.82rem; margin-bottom: 12px;">
+            🛡️ <strong>Phòng Thi Bảo Mật:</strong> Link KHÔNG chứa đáp án đúng. Học sinh thi theo đồng hồ Server và chấm điểm bảo mật trên Supabase.
           </div>
 
           <div class="share-qr-preview-box">
             <canvas id="share-qr-canvas" width="220" height="220"></canvas>
             <div class="share-qr-instructions">
-              <p>📱 Quét bằng Camera điện thoại hoặc app Zalo để mở đề trực tiếp.</p>
+              <p>📱 Quét bằng Camera điện thoại hoặc app Zalo để mở phòng thi trực tiếp.</p>
               <button type="button" class="btn-action btn-download-qr" id="btn-download-qr">
                 💾 Tải mã QR về máy
               </button>
@@ -320,16 +219,13 @@ export class ShareExamLinkService {
           </div>
 
           <div class="share-url-container">
-            <label for="input-share-url">Link làm bài thi trực tiếp:</label>
+            <label for="input-share-url">Link chia sẻ:</label>
             <div class="share-input-row">
-              <input type="text" id="input-share-url" class="custom-select share-link-input" readonly value="Đang tạo link nén...">
+              <input type="text" id="input-share-url" class="custom-select share-link-input" readonly value="${escapeHtml(officialUrl)}">
               <button type="button" class="btn-action btn-primary" id="btn-copy-share-url">
                 📋 Sao chép
               </button>
             </div>
-            <small style="color: var(--text-muted); display: block; margin-top: 4px;">
-              * Link tự chứa toàn bộ câu hỏi đề thi (Zero-Server), người nhận không cần gửi file hay tạo tài khoản!
-            </small>
           </div>
         </div>
 
@@ -352,18 +248,52 @@ export class ShareExamLinkService {
     const urlInput = modal.querySelector('#input-share-url') as HTMLInputElement;
     const copyBtn = modal.querySelector('#btn-copy-share-url') as HTMLButtonElement;
     const downloadBtn = modal.querySelector('#btn-download-qr') as HTMLButtonElement;
+    const tabOfficial = modal.querySelector('#tab-share-official') as HTMLButtonElement | null;
+    const tabOffline = modal.querySelector('#tab-share-offline') as HTMLButtonElement | null;
+    const banner = modal.querySelector('#share-mode-banner') as HTMLElement | null;
 
-    // Generate Share URL
-    const fullUrl = await this.generateShareUrl(exam);
-    if (urlInput) urlInput.value = fullUrl;
+    let activeUrl = officialUrl;
+    let offlineUrlCache: string | null = null;
 
-    if (canvas) {
-      this.renderQrCode(canvas, fullUrl, 220);
-    }
+    const applyActiveUrl = (url: string) => {
+      activeUrl = url;
+      if (urlInput) urlInput.value = url;
+      if (canvas) this.renderQrCode(canvas, url, 220);
+    };
+
+    applyActiveUrl(officialUrl);
+
+    tabOfficial?.addEventListener('click', () => {
+      tabOfficial.classList.add('btn-primary');
+      tabOffline?.classList.remove('btn-primary');
+      if (banner) {
+        banner.style.background = 'rgba(16, 185, 129, 0.12)';
+        banner.style.borderColor = 'rgba(16, 185, 129, 0.35)';
+        banner.style.color = '#34d399';
+        banner.innerHTML = '🛡️ <strong>Phòng Thi Bảo Mật:</strong> Link KHÔNG chứa đáp án đúng. Học sinh thi theo đồng hồ Server và chấm điểm bảo mật trên Supabase.';
+      }
+      applyActiveUrl(officialUrl);
+    });
+
+    tabOffline?.addEventListener('click', async () => {
+      tabOffline.classList.add('btn-primary');
+      tabOfficial?.classList.remove('btn-primary');
+      if (banner) {
+        banner.style.background = 'rgba(245, 158, 11, 0.14)';
+        banner.style.borderColor = 'rgba(245, 158, 11, 0.45)';
+        banner.style.color = '#fbbf24';
+        banner.innerHTML = '⚠️ <strong>Cảnh báo Tự Luyện Offline:</strong> Link tự chứa toàn bộ dữ liệu và đáp án để chấm không cần mạng. KHÔNG dùng cho bài kiểm tra chính thức!';
+      }
+      if (!offlineUrlCache) {
+        if (urlInput) urlInput.value = 'Đang tạo link nén offline...';
+        offlineUrlCache = await this.generateShareUrl(exam);
+      }
+      applyActiveUrl(offlineUrlCache);
+    });
 
     copyBtn?.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(fullUrl);
+        await navigator.clipboard.writeText(activeUrl);
         copyBtn.textContent = '✅ Đã chép!';
         soundEngine.playClick();
         animeMascot.speak('📋 Đã sao chép Link đề thi! Gửi cho bạn bè ngay nhé! ✨', 3500, 'happy');

@@ -91,15 +91,24 @@ export class OfflineSyncQueue {
   private async processItem(item: PendingSyncItem): Promise<boolean> {
     switch (item.type) {
       case 'submission': {
-        const { examId, answers, timeSpentSeconds, tabSwitches, candidateName, candidateSbd } = item.payload;
-        const res = await supabaseSync.submitExamViaRPC(
-          examId,
-          answers,
-          timeSpentSeconds,
-          tabSwitches,
-          candidateName,
-          candidateSbd
-        );
+        const { sessionId, examId, answers, candidateName, candidateSbd } = item.payload as {
+          sessionId?: string;
+          examId: string;
+          answers: Record<string | number, unknown>;
+          candidateName?: string;
+          candidateSbd?: string;
+        };
+        let targetSessionId = sessionId;
+        if (!targetSessionId) {
+          const started = await supabaseSync.startExamSession({
+            examId,
+            candidateName,
+            candidateSbd,
+          });
+          if (!started.success || !started.data) return false;
+          targetSessionId = started.data.session_id;
+        }
+        const res = await supabaseSync.submitExamViaRPC(targetSessionId, answers);
         return res.success;
       }
 

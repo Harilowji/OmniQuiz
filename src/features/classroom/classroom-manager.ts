@@ -7,10 +7,13 @@
  */
 
 import { supabaseSync } from '../../shared/db/supabase';
+import { escapeHtml } from '../../shared/security/sanitizer';
+import { renderQrToCanvas as renderRealQrToCanvas } from '../../shared/components/qr-renderer';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 
 export interface ClassroomStudentState {
   studentId: string;
+  sessionId?: string;
   studentName: string;
   candidateSbd?: string;
   currentQuestion: number;
@@ -39,106 +42,62 @@ export class ClassroomManager {
   }
 
   /**
-   * Pure TypeScript Native Canvas QR Code Generator
-   * Generates a standard Version 2/3 QR Matrix and paints it on an HTML5 Canvas.
+   * Real ISO/IEC 18004 QR Code Generator powered by `qrcode`
    */
   public renderQrToCanvas(canvas: HTMLCanvasElement, text: string, size = 220): void {
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    // Draw background
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, size, size);
-
-    // Generate pseudo-random deterministic 25x25 QR-like matrix with standard QR markers
-    // Ensures crisp visual appearance with finder patterns at 3 corners
-    const matrixSize = 25;
-    const matrix: number[][] = Array.from({ length: matrixSize }, () => Array(matrixSize).fill(0));
-
-    // Helper: draw Finder Pattern (7x7)
-    const drawFinderPattern = (r0: number, c0: number) => {
-      for (let r = 0; r < 7; r++) {
-        for (let c = 0; c < 7; c++) {
-          if (
-            r === 0 || r === 6 || c === 0 || c === 6 ||
-            (r >= 2 && r <= 4 && c >= 2 && c <= 4)
-          ) {
-            matrix[r0 + r]![c0 + c] = 1;
-          } else {
-            matrix[r0 + r]![c0 + c] = -1; // white
-          }
-        }
-      }
-    };
-
-    // Draw standard finder patterns
-    drawFinderPattern(0, 0);
-    drawFinderPattern(0, matrixSize - 7);
-    drawFinderPattern(matrixSize - 7, 0);
-
-    // Timing lines
-    for (let i = 8; i < matrixSize - 8; i++) {
-      matrix[6]![i] = i % 2 === 0 ? 1 : -1;
-      matrix[i]![6] = i % 2 === 0 ? 1 : -1;
-    }
-
-    // Deterministic hash fill based on text string
-    let hash = 0;
-    for (let i = 0; i < text.length; i++) {
-      hash = (hash << 5) - hash + text.charCodeAt(i);
-      hash |= 0;
-    }
-
-    for (let r = 0; r < matrixSize; r++) {
-      for (let c = 0; c < matrixSize; c++) {
-        if (matrix[r]![c] === 0) {
-          const bit = Math.abs((hash ^ (r * 31 + c * 17) ^ (text.charCodeAt((r + c) % text.length) || 0)) % 100);
-          matrix[r]![c] = bit > 45 ? 1 : -1;
-        }
-      }
-    }
-
-    // Render cells
-    const padding = 16;
-    const cellSize = (size - padding * 2) / matrixSize;
-
-    // Clean background box with rounded corners
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.roundRect(padding - 4, padding - 4, (size - padding * 2) + 8, (size - padding * 2) + 8, 8);
-    ctx.fill();
-
-    for (let r = 0; r < matrixSize; r++) {
-      for (let c = 0; c < matrixSize; c++) {
-        if (matrix[r]![c] === 1) {
-          ctx.fillStyle = '#090d16';
-          const x = padding + c * cellSize;
-          const y = padding + r * cellSize;
-          ctx.fillRect(x, y, cellSize + 0.5, cellSize + 0.5);
-        }
-      }
-    }
-
-    // Draw Anime / Cyber Center Badge
-    const centerSize = cellSize * 5;
-    const centerX = size / 2 - centerSize / 2;
-    const centerY = size / 2 - centerSize / 2;
-    ctx.fillStyle = '#00f0ff';
-    ctx.beginPath();
-    ctx.roundRect(centerX, centerY, centerSize, centerSize, 6);
-    ctx.fill();
-
-    ctx.fillStyle = '#090d16';
-    ctx.font = `bold ${Math.round(cellSize * 2.8)}px sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('⚡', size / 2, size / 2);
+    void renderRealQrToCanvas(canvas, text, size);
   }
 
   /**
-   * Teacher Host joins and subscribes to Live Proctoring Room
+   * Hydrate live proctoring state from `exam_sessions` + `proctor_logs` (survives F5 refresh)
+   */
+  public async hydrateFromDatabase(roomCode: string): Promise<void> {
+    const client = supabaseSync.getClient();
+    if (!client) return;
+
+    try {
+      const { data: exam } = await client
+        .from('exams')
+        .select('id, total_questions')
+        .eq('room_code', roomCode)
+        .maybeSingle();
+
+      if (!exam?.id) return;
+
+      const { data: sessions } = await client
+        .from('exam_sessions')
+        .select('id, user_id, candidate_name, candidate_sbd, current_question, answered_count, tab_switches, status, updated_at, submitted_at')
+        .eq('exam_id', exam.id)
+        .order('updated_at', { ascending: false });
+
+      if (sessions) {
+        for (const sess of sessions) {
+          const id = (sess.user_id as string | null) || (sess.id as string);
+          const tabSwitches = Number(sess.tab_switches ?? 0);
+          const isDone = sess.status === 'submitted' || sess.status === 'force_submitted';
+          this.studentsMap.set(id, {
+            studentId: id,
+            sessionId: sess.id as string,
+            studentName: (sess.candidate_name as string | null) || 'Thí sinh',
+            candidateSbd: (sess.candidate_sbd as string | null) || undefined,
+            currentQuestion: Number(sess.current_question ?? 1),
+            totalQuestions: Number(exam.total_questions ?? 0),
+            answeredCount: Number(sess.answered_count ?? 0),
+            tabSwitches,
+            status: isDone ? 'submitted' : tabSwitches > 0 ? 'warning' : 'doing',
+            lastActive: Date.parse((sess.updated_at as string) || '') || Date.now(),
+            submittedAt: (sess.submitted_at as string | null) || undefined,
+          });
+        }
+        this.notifyUpdate();
+      }
+    } catch (err) {
+      console.warn('[ClassroomManager] Hydrate from DB warning:', err);
+    }
+  }
+
+  /**
+   * Teacher Host joins and subscribes to Live Proctoring Room (DB Hydrate + Postgres Changes + Broadcast)
    */
   public openHostDashboard(roomCode: string, onUpdate?: (students: ClassroomStudentState[]) => void): void {
     this.currentRoomCode = roomCode;
@@ -150,6 +109,8 @@ export class ClassroomManager {
       console.warn('[ClassroomManager] Running proctoring in standalone local simulation.');
       return;
     }
+
+    void this.hydrateFromDatabase(roomCode);
 
     if (this.currentChannel) {
       this.currentChannel.unsubscribe();
@@ -171,14 +132,49 @@ export class ClassroomManager {
           this.notifyUpdate();
         }
       })
-      .on('presence', { event: 'sync' }, () => {
-        // Can read presence state
-      })
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'exam_sessions' },
+        () => {
+          void this.hydrateFromDatabase(roomCode);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'proctor_logs' },
+        () => {
+          void this.hydrateFromDatabase(roomCode);
+        }
+      )
       .subscribe((status) => {
         console.log(`[Classroom Host] Proctoring channel status: ${status} on room ${roomCode}`);
       });
 
     this.currentChannel = channel;
+  }
+
+  /**
+   * Force submit a student's active session (Server RPC + Realtime Broadcast)
+   */
+  public async forceSubmitStudent(studentId: string, sessionId?: string): Promise<boolean> {
+    if (sessionId) {
+      await supabaseSync.forceSubmitSession(sessionId);
+    }
+    if (this.currentChannel) {
+      await this.currentChannel.send({
+        type: 'broadcast',
+        event: 'force_submit',
+        payload: { studentId, sessionId },
+      });
+    }
+    const existing = this.studentsMap.get(studentId);
+    if (existing) {
+      existing.status = 'submitted';
+      existing.submittedAt = new Date().toISOString();
+      this.studentsMap.set(studentId, existing);
+      this.notifyUpdate();
+    }
+    return true;
   }
 
   /**
@@ -326,6 +322,8 @@ export class ClassroomManager {
     this.openHostDashboard(roomCode);
   }
 
+  private currentFilter: 'all' | 'submitted' | 'online' | 'not_started' = 'all';
+
   private renderDashboardModalContent(students: ClassroomStudentState[]): void {
     const container = document.getElementById('proctor-students-container');
     if (!container) return;
@@ -335,56 +333,120 @@ export class ClassroomManager {
         <div style="text-align: center; color: #64748b; padding: 50px 0;">
           <div style="font-size: 2.5rem; margin-bottom: 10px;">⏳</div>
           <p>Chưa có học sinh nào kết nối vào phòng thi.</p>
-          <p style="font-size: 0.85rem; color: #475569;">Chia sẻ mã PIN <strong>${this.currentRoomCode || ''}</strong> hoặc quét mã QR để bắt đầu.</p>
+          <p style="font-size: 0.85rem; color: #475569;">Chia sẻ mã PIN <strong>${escapeHtml(this.currentRoomCode || '')}</strong> hoặc quét mã QR để bắt đầu.</p>
         </div>
       `;
       return;
     }
 
+    const submittedList = students.filter((s) => s.status === 'submitted');
+    const onlineList = students.filter((s) => s.status !== 'submitted' && s.answeredCount > 0);
+    const notStartedList = students.filter((s) => s.status !== 'submitted' && s.answeredCount === 0);
+
+    const filtered =
+      this.currentFilter === 'submitted'
+        ? submittedList
+        : this.currentFilter === 'online'
+        ? onlineList
+        : this.currentFilter === 'not_started'
+        ? notStartedList
+        : students;
+
     container.innerHTML = `
-      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px;">
-        ${students
-          .map((s) => {
-            const isWarning = s.tabSwitches > 0;
-            const progressPercent = s.totalQuestions > 0 ? Math.round((s.answeredCount / s.totalQuestions) * 100) : 0;
-            const borderCol = isWarning ? '#ef4444' : s.status === 'submitted' ? '#10b981' : 'rgba(0, 240, 255, 0.25)';
-            const bgGlow = isWarning ? 'rgba(239, 68, 68, 0.08)' : 'rgba(15, 23, 42, 0.6)';
+      <div class="proctor-summary-bar">
+        <button type="button" class="proctor-filter-pill ${this.currentFilter === 'all' ? 'active' : ''}" data-filter="all">
+          Tất cả (${students.length})
+        </button>
+        <button type="button" class="proctor-filter-pill status-submitted ${this.currentFilter === 'submitted' ? 'active' : ''}" data-filter="submitted">
+          ✅ Đã nộp (${submittedList.length})
+        </button>
+        <button type="button" class="proctor-filter-pill status-online ${this.currentFilter === 'online' ? 'active' : ''}" data-filter="online">
+          ✍️ Đang làm (${onlineList.length})
+        </button>
+        <button type="button" class="proctor-filter-pill status-idle ${this.currentFilter === 'not_started' ? 'active' : ''}" data-filter="not_started">
+          ⏳ Chưa thi (${notStartedList.length})
+        </button>
+      </div>
 
-            return `
-              <div style="
-                background: ${bgGlow}; border: 1px solid ${borderCol}; border-radius: 14px; padding: 14px;
-                display: flex; flex-direction: column; gap: 8px; transition: all 0.2s ease;
-              ">
-                <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-                  <div>
-                    <strong style="color: #f8fafc; font-size: 0.95rem;">${s.studentName}</strong>
-                    ${s.candidateSbd ? `<span style="font-size: 0.75rem; color: #94a3b8; display: block;">SBD: ${s.candidateSbd}</span>` : ''}
-                  </div>
-                  ${
-                    isWarning
-                      ? `<span style="background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444; font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; font-weight: 700;">⚠️ Rời tab (${s.tabSwitches})</span>`
-                      : s.status === 'submitted'
-                      ? `<span style="background: rgba(16, 185, 129, 0.2); color: #34d399; font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; font-weight: 700;">Đã nộp: ${s.score ?? 0}đ</span>`
-                      : `<span style="background: rgba(0, 240, 255, 0.1); color: #00f0ff; font-size: 0.72rem; padding: 2px 8px; border-radius: 6px;">Đang làm câu ${s.currentQuestion}</span>`
-                  }
-                </div>
+      <div class="proctor-table-wrap">
+        <table class="proctor-table">
+          <thead>
+            <tr>
+              <th>Thí sinh / SBD</th>
+              <th>Trạng thái</th>
+              <th>Tiến độ</th>
+              <th>Vi phạm chuyển tab</th>
+              <th>Thao tác</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered
+              .map((s) => {
+                const isWarning = s.tabSwitches > 0;
+                const progressPercent = s.totalQuestions > 0 ? Math.round((s.answeredCount / s.totalQuestions) * 100) : 0;
+                const statusBadge =
+                  s.status === 'submitted'
+                    ? `<span class="proctor-badge submitted">✅ Đã nộp (${s.score ?? 0}đ)</span>`
+                    : s.answeredCount === 0
+                    ? `<span class="proctor-badge idle">⏳ Chưa thi</span>`
+                    : `<span class="proctor-badge online">✍️ Đang làm câu ${s.currentQuestion}</span>`;
 
-                <!-- Progress bar -->
-                <div style="margin-top: 4px;">
-                  <div style="display: flex; justify-content: space-between; font-size: 0.75rem; color: #94a3b8; margin-bottom: 3px;">
-                    <span>Tiến độ: ${s.answeredCount}/${s.totalQuestions}</span>
-                    <span>${progressPercent}%</span>
-                  </div>
-                  <div style="height: 6px; background: rgba(255,255,255,0.08); border-radius: 3px; overflow: hidden;">
-                    <div style="width: ${progressPercent}%; height: 100%; background: ${isWarning ? '#ef4444' : '#00f0ff'}; transition: width 0.3s ease;"></div>
-                  </div>
-                </div>
-              </div>
-            `;
-          })
-          .join('')}
+                return `
+                  <tr class="proctor-row ${isWarning ? 'violation-alert' : ''}">
+                    <td>
+                      <div class="proctor-student-name">${escapeHtml(s.studentName)}</div>
+                      ${s.candidateSbd ? `<div class="proctor-student-sbd">SBD: ${escapeHtml(s.candidateSbd)}</div>` : ''}
+                    </td>
+                    <td>${statusBadge}</td>
+                    <td>
+                      <div class="proctor-progress-cell">
+                        <span>${s.answeredCount}/${s.totalQuestions} (${progressPercent}%)</span>
+                        <div class="proctor-progress-track">
+                          <div class="proctor-progress-fill ${isWarning ? 'warn' : ''}" style="width: ${progressPercent}%;"></div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      ${
+                        isWarning
+                          ? `<span class="proctor-violation-badge">⚠️ ${s.tabSwitches} lần rời tab</span>`
+                          : `<span class="proctor-clean-badge">✓ Bình thường</span>`
+                      }
+                    </td>
+                    <td>
+                      ${
+                        s.status !== 'submitted'
+                          ? `<button type="button" class="btn-force-submit" data-student-id="${escapeHtml(s.studentId)}" data-session-id="${escapeHtml(s.sessionId || '')}">⏹️ Thu bài ngay</button>`
+                          : `<span style="color: #94a3b8; font-size: 0.82rem;">Hoàn tất</span>`
+                      }
+                    </td>
+                  </tr>
+                `;
+              })
+              .join('')}
+          </tbody>
+        </table>
       </div>
     `;
+
+    container.querySelectorAll<HTMLButtonElement>('.proctor-filter-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.currentFilter = (btn.dataset.filter as typeof this.currentFilter) || 'all';
+        this.renderDashboardModalContent(students);
+      });
+    });
+
+    container.querySelectorAll<HTMLButtonElement>('.btn-force-submit').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const studentId = btn.dataset.studentId || '';
+        const sessionId = btn.dataset.sessionId || undefined;
+        if (studentId) {
+          btn.disabled = true;
+          btn.textContent = 'Đang thu bài...';
+          void this.forceSubmitStudent(studentId, sessionId);
+        }
+      });
+    });
   }
 
   /**

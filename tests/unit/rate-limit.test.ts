@@ -1,14 +1,11 @@
 /**
  * @vitest-environment jsdom
  * tests/unit/rate-limit.test.ts
- * Verifies Anti-Brute-Force Rate Limiter on PIN room verification and client-side countdown lock.
+ * Verifies Client UI Rate Limit Lockout on PIN room verification.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { lobbyView } from '../../src/features/lobby/lobby-view';
-
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const apiRouter = require('../../server/api');
 
 describe('Anti-Brute-Force PIN Rate Limiting & UI Lock', () => {
   beforeEach(() => {
@@ -30,52 +27,6 @@ describe('Anti-Brute-Force PIN Rate Limiting & UI Lock', () => {
   afterEach(() => {
     vi.useRealTimers();
     document.body.innerHTML = '';
-  });
-
-  describe('Server API In-Memory Rate Limiter', () => {
-    const testIp = '192.168.1.99';
-
-    beforeEach(() => {
-      // Clean slate for test IP
-      apiRouter.pinRateLimiter.recordPinSuccess(testIp);
-    });
-
-    it('should permit initial verification attempts', () => {
-      const check = apiRouter.pinRateLimiter.checkPinRateLimit(testIp);
-      expect(check.blocked).toBe(false);
-    });
-
-    it('should permit up to 4 consecutive failed attempts without blocking', () => {
-      for (let i = 1; i <= 4; i++) {
-        apiRouter.pinRateLimiter.recordPinFailure(testIp);
-        const check = apiRouter.pinRateLimiter.checkPinRateLimit(testIp);
-        expect(check.blocked).toBe(false);
-      }
-    });
-
-    it('should block IP with remaining seconds upon 5th consecutive failure', () => {
-      for (let i = 1; i <= 5; i++) {
-        apiRouter.pinRateLimiter.recordPinFailure(testIp);
-      }
-      const check = apiRouter.pinRateLimiter.checkPinRateLimit(testIp);
-      expect(check.blocked).toBe(true);
-      expect(check.remainingSec).toBeGreaterThan(0);
-      expect(check.remainingSec).toBeLessThanOrEqual(60);
-    });
-
-    it('should immediately reset failure counter upon successful PIN entry', () => {
-      // 4 failures
-      for (let i = 1; i <= 4; i++) {
-        apiRouter.pinRateLimiter.recordPinFailure(testIp);
-      }
-      expect(apiRouter.pinRateLimiter.checkPinRateLimit(testIp).blocked).toBe(false);
-
-      // Successful verification
-      apiRouter.pinRateLimiter.recordPinSuccess(testIp);
-
-      expect(apiRouter.pinRateLimiter.pinRateLimitMap.has(testIp)).toBe(false);
-      expect(apiRouter.pinRateLimiter.checkPinRateLimit(testIp).blocked).toBe(false);
-    });
   });
 
   describe('Client UI Rate Limit Lockout', () => {

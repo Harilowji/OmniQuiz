@@ -26,7 +26,7 @@ describe('Integration Test: End-to-End Exam Flow & Analytics Pipeline', () => {
 
   it('should execute full CBT exam lifecycle with 100% accurate grading and analytics', async () => {
     // 1. Load standardized fixture: chem_12 (5 questions)
-    const exam = getSampleExamByKey('chem_12');
+    const exam = await getSampleExamByKey('chem_12');
     expect(exam).toBeDefined();
     expect(exam!.questions).toHaveLength(5);
 

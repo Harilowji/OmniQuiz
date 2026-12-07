@@ -26,6 +26,11 @@ export class ExamView {
     this.container = document.getElementById(containerId);
     this.isReviewMode = false;
 
+    const isOfficial = exam.mode === 'official' || exam.examModeStrict === true;
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.toggle('azota-official-exam', isOfficial);
+    }
+
     questionNavigator.init(exam.questions.length, {
       onQuestionSelect: (idx) => this.highlightActiveQuestion(idx),
       onOptionToggle: (qIdx, optIdx) => {
@@ -185,7 +190,25 @@ export class ExamView {
 
     const attempt = examStateMachine.getAttempt();
     const answers = attempt?.answers || {};
+    const tfAnswers = attempt?.trueFalseAnswers || {};
+    const shortAnswers = attempt?.shortAnswers || {};
     const flagged = attempt?.flaggedQuestions || [];
+
+    const totalCount = this.exam.questions.length;
+    const answeredCount = Object.values(answers).filter((arr) => Array.isArray(arr) && arr.length > 0).length;
+
+    const topbarHtml = `
+      <div class="azota-exam-topbar" role="region" aria-label="Thanh trạng thái bài thi">
+        <div class="azota-exam-topbar-left">
+          <span class="azota-official-badge">${this.exam.mode === 'official' ? '🛡️ PHÒNG THI AZOTA' : '📝 BÀI THI CBT'}</span>
+          <span class="azota-exam-title-compact" title="${this.exam.title}">${this.exam.title}</span>
+        </div>
+        <div class="azota-exam-topbar-right">
+          <span class="azota-progress-pill" id="azota-topbar-progress">Đã làm ${answeredCount}/${totalCount}</span>
+          <button type="button" class="btn-azota-submit-top" id="btn-azota-topbar-submit">Nộp bài</button>
+        </div>
+      </div>
+    `;
 
     const questionsHtml = this.exam.questions
       .map((q: Question, idx: number) => {
@@ -196,20 +219,70 @@ export class ExamView {
           CodeRenderer.parseMarkdownCodeBlocks(q.text)
         );
 
-        const optionsHtml = q.options
-          .map((optText: string, optIdx: number) => {
-            const isSel = selected.includes(optIdx);
-            const optLetter = String.fromCharCode(65 + optIdx);
-            const optContent = KaTeXRenderer.renderTextWithMath(optText);
+        let bodyInputHtml = '';
+        let typeBadgeLabel = 'Một đáp án';
 
-            return `
-              <div class="option ${isSel ? 'selected' : ''}" data-q="${idx}" data-opt="${optIdx}">
-                <div class="option-indicator">${optLetter}</div>
-                <div class="option-content">${optContent}</div>
-              </div>
-            `;
-          })
-          .join('');
+        if (q.type === 'true_false_group') {
+          typeBadgeLabel = 'Đúng / Sai (4 ý)';
+          const subState = tfAnswers[idx] || { a: null, b: null, c: null, d: null };
+          const items =
+            q.subItems && q.subItems.length > 0
+              ? q.subItems
+              : (['a', 'b', 'c', 'd'] as const).map((id, sIdx) => ({
+                  id,
+                  text: q.options[sIdx] || `Ý ${id.toUpperCase()}`,
+                  isCorrect: false,
+                }));
+
+          bodyInputHtml = `
+            <div class="tf-group-table">
+              ${items
+                .map((sub) => {
+                  const currentVal = subState[sub.id];
+                  const subText = KaTeXRenderer.renderTextWithMath(sub.text);
+                  return `
+                    <div class="tf-sub-row">
+                      <div class="tf-sub-label">
+                        <span class="tf-sub-letter">${sub.id})</span>
+                        <span>${subText}</span>
+                      </div>
+                      <div class="tf-sub-actions">
+                        <button type="button" class="tf-toggle-btn ${currentVal === true ? 'active-true' : ''}" data-q="${idx}" data-sub="${sub.id}" data-val="true" aria-pressed="${currentVal === true}">Đúng</button>
+                        <button type="button" class="tf-toggle-btn ${currentVal === false ? 'active-false' : ''}" data-q="${idx}" data-sub="${sub.id}" data-val="false" aria-pressed="${currentVal === false}">Sai</button>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+          `;
+        } else if (q.type === 'short_answer' || q.type === 'fill_in') {
+          typeBadgeLabel = 'Trả lời ngắn';
+          const curText = shortAnswers[idx] || '';
+          bodyInputHtml = `
+            <div class="short-answer-input-wrap">
+              <label for="short-ans-${idx}" class="short-answer-hint">Nhập đáp án số hoặc chuỗi ngắn (VD: 12.5 hoặc -4):</label>
+              <input type="text" id="short-ans-${idx}" class="short-answer-input" data-q="${idx}" value="${curText.replace(/"/g, '&quot;')}" placeholder="Nhập câu trả lời..." autocomplete="off" />
+            </div>
+          `;
+        } else {
+          typeBadgeLabel = q.type === 'multiple' ? 'Chọn nhiều' : 'Một đáp án';
+          const optionsHtml = q.options
+            .map((optText: string, optIdx: number) => {
+              const isSel = selected.includes(optIdx);
+              const optLetter = String.fromCharCode(65 + optIdx);
+              const optContent = KaTeXRenderer.renderTextWithMath(optText);
+
+              return `
+                <div class="option ${isSel ? 'selected' : ''}" tabindex="0" role="button" aria-pressed="${isSel}" data-q="${idx}" data-opt="${optIdx}">
+                  <div class="option-indicator">${optLetter}</div>
+                  <div class="option-content">${optContent}</div>
+                </div>
+              `;
+            })
+            .join('');
+          bodyInputHtml = `<div class="options-container">${optionsHtml}</div>`;
+        }
 
         // Split view container if passage exists (Digital SAT format)
         const passageHtml = q.passage
@@ -243,14 +316,14 @@ export class ExamView {
                 <div class="q-header">
                   <div class="q-header-left">
                     <span class="question-title">Câu ${idx + 1}</span>
-                    <span class="q-badge-type">${q.type === 'multiple' ? 'Chọn nhiều' : 'Một đáp án'}</span>
+                    <span class="q-badge-type">${typeBadgeLabel}</span>
                   </div>
                   <button type="button" class="flag-btn ${isFlagged ? 'active' : ''}" data-q="${idx}">
                     <span>${isFlagged ? '🚩 Đã gắn cờ' : '🏳 Cắm cờ'}</span>
                   </button>
                 </div>
                 <div class="q-text">${renderedQuestion}</div>
-                <div class="options-container">${optionsHtml}</div>
+                ${bodyInputHtml}
               </div>
             </div>
           </div>
@@ -258,7 +331,7 @@ export class ExamView {
       })
       .join('');
 
-    this.container.innerHTML = sanitizeHtml(questionsHtml);
+    this.container.innerHTML = sanitizeHtml(topbarHtml + questionsHtml);
     this.bindEvents();
   }
 
@@ -288,12 +361,59 @@ export class ExamView {
 
     questionNavigator.bindTouchSwipe(this.container);
 
-    // Option clicks
+    // Topbar Submit CTA
+    this.container.querySelector('#btn-azota-topbar-submit')?.addEventListener('click', () => {
+      const mainSubmitBtn = document.getElementById('submit-btn') as HTMLButtonElement | null;
+      if (mainSubmitBtn) {
+        mainSubmitBtn.click();
+      } else {
+        examStateMachine.submit();
+      }
+    });
+
+    // Option clicks & keyboard activation
     this.container.querySelectorAll('.option').forEach((el) => {
-      el.addEventListener('click', () => {
+      const handleSelect = () => {
         const qIdx = parseInt(el.getAttribute('data-q') || '0', 10);
         const optIdx = parseInt(el.getAttribute('data-opt') || '0', 10);
         examStateMachine.selectAnswer(qIdx, optIdx);
+        this.updateQuestionDom(qIdx);
+      };
+      el.addEventListener('click', handleSelect);
+      el.addEventListener('keydown', (ev) => {
+        const key = (ev as KeyboardEvent).key;
+        if (key === 'Enter' || key === ' ') {
+          ev.preventDefault();
+          handleSelect();
+        }
+      });
+    });
+
+    // GDPT 2018 True/False 4-sub-item toggles
+    this.container.querySelectorAll<HTMLButtonElement>('.tf-toggle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const qIdx = parseInt(btn.getAttribute('data-q') || '0', 10);
+        const sub = (btn.getAttribute('data-sub') || 'a') as 'a' | 'b' | 'c' | 'd';
+        const val = btn.getAttribute('data-val') === 'true';
+        examStateMachine.setTrueFalseAnswer(qIdx, sub, val);
+
+        const row = btn.closest('.tf-sub-row');
+        row?.querySelectorAll('.tf-toggle-btn').forEach((b) => {
+          const isTrueBtn = b.getAttribute('data-val') === 'true';
+          const isActive = isTrueBtn === val;
+          b.classList.toggle('active-true', isActive && val);
+          b.classList.toggle('active-false', isActive && !val);
+          b.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        });
+        this.updateQuestionDom(qIdx);
+      });
+    });
+
+    // GDPT 2018 Short Answer input
+    this.container.querySelectorAll<HTMLInputElement>('.short-answer-input').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const qIdx = parseInt(inp.getAttribute('data-q') || '0', 10);
+        examStateMachine.setShortAnswer(qIdx, inp.value);
         this.updateQuestionDom(qIdx);
       });
     });
@@ -356,6 +476,13 @@ export class ExamView {
     if (paletteBtn) {
       paletteBtn.classList.toggle('answered-exam', selected.length > 0);
       paletteBtn.classList.toggle('flagged', isFlagged);
+    }
+
+    // Update topbar progress pill live
+    const progressEl = document.getElementById('azota-topbar-progress');
+    if (progressEl && this.exam && attempt) {
+      const answeredCount = Object.values(attempt.answers).filter((arr) => Array.isArray(arr) && arr.length > 0).length;
+      progressEl.textContent = `Đã làm ${answeredCount}/${this.exam.questions.length}`;
     }
   }
 

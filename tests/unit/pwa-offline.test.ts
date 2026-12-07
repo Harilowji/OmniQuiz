@@ -58,8 +58,8 @@ describe('PWA Offline & Network Resilience', () => {
     expect(textEl.textContent).toContain('Đã kết nối');
   });
 
-  it('should have all 9 standardized multi-subject exam fixtures available for 100% offline access', () => {
-    const samples = getPreloadedSampleExams();
+  it('should have all 9 standardized multi-subject exam fixtures available for 100% offline access', async () => {
+    const samples = await getPreloadedSampleExams();
     expect(samples.length).toBe(9);
 
     const subjectIds = samples.map((s) => s.id);

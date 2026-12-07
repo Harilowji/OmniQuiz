@@ -83,12 +83,12 @@ export class AiSenseiDrawer {
         <div style="background: rgba(0, 240, 255, 0.05); border: 1px solid rgba(0, 240, 255, 0.2); border-radius: 12px; padding: 14px; margin-bottom: 14px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
             <span style="font-weight: 700; color: #00f0ff; font-size: 0.95rem;">📝 Đang xem Câu ${this.currentQuestionIndex + 1}:</span>
-            <span style="font-size: 0.8rem; opacity: 0.7;">${activeQ.subject || 'Tổng hợp'}</span>
+            <span style="font-size: 0.8rem; opacity: 0.7;">${this.escapeHtml(activeQ.subject || 'Tổng hợp')}</span>
           </div>
-          <div style="font-size: 0.92rem; line-height: 1.5; margin-bottom: 8px;">${renderedQ}</div>
-          <div style="margin-bottom: 8px;">${optionsHtml}</div>
+          <div style="font-size: 0.92rem; line-height: 1.5; margin-bottom: 8px;">${sanitizeHtml(renderedQ)}</div>
+          <div style="margin-bottom: 8px;">${sanitizeHtml(optionsHtml)}</div>
           <div style="background: rgba(0,0,0,0.2); padding: 8px 10px; border-radius: 8px; font-size: 0.85rem; color: #94a3b8;">
-            <strong style="color: #f59e0b;">💡 Gợi ý hiện có:</strong> ${renderedExp}
+            <strong style="color: #f59e0b;">💡 Gợi ý hiện có:</strong> ${sanitizeHtml(renderedExp)}
           </div>
         </div>
 
@@ -170,7 +170,8 @@ export class AiSenseiDrawer {
       </div>
     `;
 
-    this.drawerEl.innerHTML = sanitizeHtml(drawerHtml);
+    // Render trực tiếp drawer (chỉ sanitize nội dung câu hỏi/lời giải) để giữ nguyên <input> API Key.
+    this.drawerEl.innerHTML = drawerHtml;
     this.bindEvents(activeQ);
   }
 
@@ -206,71 +207,106 @@ export class AiSenseiDrawer {
     // Contextual Actions if active question exists
     if (activeQ) {
       document.getElementById('btn-sensei-explain-deep')?.addEventListener('click', () => {
-        this.runDeepExplanation(activeQ);
+        void this.runDeepExplanation(activeQ);
       });
 
       document.getElementById('btn-sensei-gen-variant')?.addEventListener('click', () => {
-        this.runGenerateVariant(activeQ);
+        void this.runGenerateVariant(activeQ);
       });
     }
   }
 
-  private runDeepExplanation(q: Question): void {
-    const box = document.getElementById('sensei-output-box');
-    const txt = document.getElementById('sensei-output-text');
-    if (!box || !txt) return;
+  private async callGeminiSensei(prompt: string): Promise<string> {
+    const apiKey = (localStorage.getItem('omniquiz_gemini_api_key') || '').trim();
+    if (!apiKey) {
+      const keyInput = document.getElementById('input-sensei-gemini-key') as HTMLInputElement | null;
+      keyInput?.focus();
+      throw new Error('Chưa có Google Gemini API Key. Vui lòng nhập Key ở khung bên dưới và nhấn Lưu.');
+    }
 
-    box.style.display = 'block';
-    txt.innerHTML = '<span style="color: #00f0ff;">⏳ Sensei đang phân tích các bẫy đề thi và phương pháp giải...</span>';
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.4, maxOutputTokens: 1024 },
+      }),
+    });
 
-    setTimeout(() => {
-      const correctLetter = (q.correctAnswer || []).map((a) => String.fromCharCode(65 + a)).join(', ');
-      const exp = q.explanation || 'Áp dụng định lý hoặc công thức chuẩn để suy ra đáp án.';
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      throw new Error(`Gemini API lỗi (${response.status}): ${errText.slice(0, 180) || response.statusText}`);
+    }
 
-      txt.innerHTML = `
-        <div style="margin-bottom: 8px;">
-          <strong style="color: #22c55e;">1. Bản chất cốt lõi:</strong>
-          <p style="margin: 4px 0;">Câu hỏi này kiểm tra kiến thức về <strong>${this.escapeHtml(q.subject || 'chuyên đề')}</strong>.</p>
-        </div>
-        <div style="margin-bottom: 8px;">
-          <strong style="color: #f59e0b;">2. Bẫy đề thi cần tránh:</strong>
-          <p style="margin: 4px 0;">Chú ý các từ khóa phủ định hoặc điều kiện giới hạn trong câu hỏi để không chọn nhầm phương án nhiễu.</p>
-        </div>
-        <div style="margin-bottom: 8px;">
-          <strong style="color: #00f0ff;">3. Các bước giải nhanh:</strong>
-          <p style="margin: 4px 0;">${KaTeXRenderer.renderTextWithMath(exp)}</p>
-        </div>
-        <div style="background: rgba(34, 197, 94, 0.1); border-left: 2px solid #22c55e; padding: 6px 10px; border-radius: 4px;">
-          <strong>🎯 Đáp án chính xác:</strong> ${correctLetter}
-        </div>
-      `;
-    }, 400);
+    const data = (await response.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    if (!text) {
+      throw new Error('Gemini API không trả về nội dung giải thích.');
+    }
+    return text;
   }
 
-  private runGenerateVariant(q: Question): void {
+  private async runDeepExplanation(q: Question): Promise<void> {
     const box = document.getElementById('sensei-output-box');
     const txt = document.getElementById('sensei-output-text');
     if (!box || !txt) return;
 
     box.style.display = 'block';
-    txt.innerHTML = '<span style="color: #c084fc;">🎯 Sensei đang tạo câu hỏi tương tự để bạn rèn luyện...</span>';
+    txt.innerHTML = '<span style="color: #00f0ff;">🤖 Sensei đang gọi Gemini 2.5 Flash để phân tích chuyên sâu...</span>';
 
-    setTimeout(() => {
-      txt.innerHTML = `
-        <div style="margin-bottom: 8px;">
-          <strong style="color: #c084fc;">🎯 Câu hỏi củng cố tương tự:</strong>
-          <p style="margin: 6px 0; font-weight: 600;">${KaTeXRenderer.renderTextWithMath(q.text)} (Dạng biến thể rèn phản xạ)</p>
-        </div>
-        <div style="background: rgba(255,255,255,0.04); padding: 8px; border-radius: 6px; font-size: 0.85rem; margin-bottom: 8px;">
-          ${(q.options || [])
-            .map((opt, i) => `<div><strong>${String.fromCharCode(65 + i)}.</strong> ${KaTeXRenderer.renderTextWithMath(opt)}</div>`)
-            .join('')}
-        </div>
-        <div style="font-size: 0.82rem; color: #94a3b8;">
-          💡 <em>Mẹo:</em> Áp dụng cùng phương pháp suy luận như câu gốc để tìm ra đáp án nhanh nhất!
-        </div>
-      `;
-    }, 400);
+    const optionsList = (q.options || [])
+      .map((opt, idx) => `${String.fromCharCode(65 + idx)}. ${opt}`)
+      .join('\n');
+    const prompt = [
+      'Bạn là gia sư luyện thi THPT/Đại học chuyên nghiệp.',
+      'Hãy phân tích ngắn gọn, rõ ràng bằng tiếng Việt (dùng LaTeX $...$ nếu có công thức) gồm 3 mục: 1. Bản chất cốt lõi, 2. Bẫy đề thi cần tránh, 3. Các bước giải nhanh.',
+      `Môn: ${q.subject || 'Tổng hợp'}`,
+      `Câu hỏi: ${q.text}`,
+      optionsList ? `Phương án:\n${optionsList}` : '',
+      q.explanation ? `Gợi ý gốc: ${q.explanation}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    try {
+      const aiText = await this.callGeminiSensei(prompt);
+      const rendered = KaTeXRenderer.renderTextWithMath(
+        CodeRenderer.parseMarkdownCodeBlocks(this.escapeHtml(aiText)).replace(/\n/g, '<br>')
+      );
+      txt.innerHTML = sanitizeHtml(rendered);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Không thể kết nối Gemini API.';
+      txt.innerHTML = `<div style="color: #f87171; font-weight: 600;">⚠️ ${this.escapeHtml(msg)}</div>`;
+    }
+  }
+
+  private async runGenerateVariant(q: Question): Promise<void> {
+    const box = document.getElementById('sensei-output-box');
+    const txt = document.getElementById('sensei-output-text');
+    if (!box || !txt) return;
+
+    box.style.display = 'block';
+    txt.innerHTML = '<span style="color: #c084fc;">🎯 Sensei đang tạo câu hỏi biến thể bằng Gemini 2.5 Flash...</span>';
+
+    const prompt = [
+      'Hãy tạo 1 câu hỏi trắc nghiệm tương tự (cùng dạng bài và mức độ, thay số liệu hoặc ngữ cảnh mới) kèm 4 phương án A, B, C, D, đáp án đúng và lời giải ngắn gọn bằng tiếng Việt (dùng LaTeX $...$ nếu cần).',
+      `Câu gốc (${q.subject || 'Tổng hợp'}): ${q.text}`,
+      (q.options || []).map((o, i) => `${String.fromCharCode(65 + i)}. ${o}`).join('\n'),
+    ].join('\n\n');
+
+    try {
+      const aiText = await this.callGeminiSensei(prompt);
+      const rendered = KaTeXRenderer.renderTextWithMath(
+        CodeRenderer.parseMarkdownCodeBlocks(this.escapeHtml(aiText)).replace(/\n/g, '<br>')
+      );
+      txt.innerHTML = sanitizeHtml(rendered);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Không thể kết nối Gemini API.';
+      txt.innerHTML = `<div style="color: #f87171; font-weight: 600;">⚠️ ${this.escapeHtml(msg)}</div>`;
+    }
   }
 
   private escapeHtml(str: string): string {

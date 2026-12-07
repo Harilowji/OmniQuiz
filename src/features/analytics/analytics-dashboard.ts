@@ -8,6 +8,7 @@ import { localDB } from '../../shared/db/dexie-db';
 import { Exam, ExamAttempt, Question } from '../../shared/types';
 import { soundEngine } from '../../shared/audio/sound-engine';
 import { animeMascot } from '../mascot/anime-mascot';
+import { escapeHtml, sanitizeHtml } from '../../shared/security/sanitizer';
 
 export interface WeaknessItem {
   question: Question;
@@ -279,9 +280,9 @@ export class AnalyticsDashboard {
                 <div class="weakness-q-card">
                   <div class="weakness-q-top">
                     <span class="weakness-badge-fail">Đã sai ${w.failCount} lần</span>
-                    <span class="weakness-source-exam">${w.examTitle}</span>
+                    <span class="weakness-source-exam">${escapeHtml(w.examTitle)}</span>
                   </div>
-                  <div class="weakness-q-text">${w.question.text}</div>
+                  <div class="weakness-q-text">${sanitizeHtml(w.question.text)}</div>
                   <div class="weakness-ans-row">
                     <span class="ans-user">❌ Bạn chọn: <strong>${userLetters || 'Chưa chọn'}</strong></span>
                     <span class="ans-correct">✅ Đáp án đúng: <strong>${correctLetters}</strong></span>

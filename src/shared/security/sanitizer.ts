@@ -10,7 +10,7 @@ const SANITIZE_CONFIG: Config = {
     'p', 'span', 'b', 'strong', 'i', 'em', 'u', 's', 'sub', 'sup',
     'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'br', 'hr',
     'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
-    'img', 'div', 'button', 'mark', 'blockquote', 'kbd', 'small', 'del', 'ins',
+    'img', 'div', 'button', 'input', 'label', 'mark', 'blockquote', 'kbd', 'small', 'del', 'ins',
     // KaTeX / MathML support
     'math', 'semantics', 'mrow', 'mi', 'mo', 'mn', 'annotation',
     'mstyle', 'mfrac', 'msup', 'msub', 'msubsup', 'msqrt', 'mroot',
@@ -20,8 +20,9 @@ const SANITIZE_CONFIG: Config = {
   ],
   ALLOWED_ATTR: [
     'class', 'id', 'src', 'alt', 'width', 'height', 'style', 'title',
-    'aria-hidden', 'role', 'tabindex', 'href', 'target', 'rel',
-    'type', 'disabled', 'data-q', 'data-opt', 'data-rate',
+    'aria-hidden', 'aria-pressed', 'aria-selected', 'aria-label', 'role', 'tabindex', 'href', 'target', 'rel',
+    'type', 'disabled', 'for', 'value', 'placeholder', 'autocomplete',
+    'data-q', 'data-opt', 'data-rate', 'data-sub', 'data-val', 'data-tab',
     // SVG attributes
     'viewBox', 'xmlns', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
     'stroke-linejoin', 'd', 'cx', 'cy', 'r', 'x', 'y'
@@ -44,24 +45,24 @@ function initPurifier(): PurifierType {
     return DOMPurify(window as unknown as Window & typeof globalThis) as unknown as PurifierType;
   }
 
-  // Node.js test environment: fallback using JSDOM
+  // Node.js test environment: load jsdom dynamically without bundling it into browser assets
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { JSDOM } = require('jsdom');
-    const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
-    return DOMPurify(dom.window as unknown as Window & typeof globalThis) as unknown as PurifierType;
-  } catch {
-    // Basic regex sanitizer fallback if jsdom is not loaded
-    return {
-      sanitize: (dirty: string): string => {
-        return dirty
-          .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-          .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
-          .replace(/on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-          .replace(/javascript\s*:[^"'\s>]+/gi, '');
-      },
-    };
-  }
+    if (typeof process !== 'undefined' && process.versions?.node) {
+      const dynamicRequire = Function('return require')() as (id: string) => { JSDOM: new (html: string) => { window: unknown } };
+      const { JSDOM } = dynamicRequire('jsdom');
+      const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
+      return DOMPurify(dom.window as unknown as Window & typeof globalThis) as unknown as PurifierType;
+    }
+  } catch {}
+  return {
+    sanitize: (dirty: string): string => {
+      return dirty
+        .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+        .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
+        .replace(/on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+        .replace(/javascript\s*:[^"'\s>]+/gi, '');
+    },
+  };
 }
 
 let purifierInstance: PurifierType | null = null;
@@ -76,4 +77,17 @@ export function sanitizeHtml(dirtyHtml: string): string {
     purifierInstance = initPurifier();
   }
   return purifierInstance.sanitize(dirtyHtml, SANITIZE_CONFIG);
+}
+
+/**
+ * Escapes untrusted plain text for safe interpolation into HTML templates.
+ */
+export function escapeHtml(raw: string | undefined | null): string {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
