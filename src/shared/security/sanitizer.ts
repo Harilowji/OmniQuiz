@@ -10,7 +10,7 @@ const SANITIZE_CONFIG: Config = {
     'p', 'span', 'b', 'strong', 'i', 'em', 'u', 's', 'sub', 'sup',
     'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'br', 'hr',
     'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
-    'img', 'div', 'button', 'mark', 'blockquote', 'kbd', 'small', 'del', 'ins',
+    'img', 'div', 'button', 'input', 'label', 'mark', 'blockquote', 'kbd', 'small', 'del', 'ins',
     // KaTeX / MathML support
     'math', 'semantics', 'mrow', 'mi', 'mo', 'mn', 'annotation',
     'mstyle', 'mfrac', 'msup', 'msub', 'msubsup', 'msqrt', 'mroot',
@@ -20,8 +20,9 @@ const SANITIZE_CONFIG: Config = {
   ],
   ALLOWED_ATTR: [
     'class', 'id', 'src', 'alt', 'width', 'height', 'style', 'title',
-    'aria-hidden', 'role', 'tabindex', 'href', 'target', 'rel',
-    'type', 'disabled', 'data-q', 'data-opt', 'data-rate',
+    'aria-hidden', 'aria-pressed', 'aria-selected', 'aria-label', 'role', 'tabindex', 'href', 'target', 'rel',
+    'type', 'disabled', 'for', 'value', 'placeholder', 'autocomplete',
+    'data-q', 'data-opt', 'data-rate', 'data-sub', 'data-val', 'data-tab',
     // SVG attributes
     'viewBox', 'xmlns', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
     'stroke-linejoin', 'd', 'cx', 'cy', 'r', 'x', 'y'

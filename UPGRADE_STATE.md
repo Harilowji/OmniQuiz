@@ -38,3 +38,4 @@
 - [x] Đợt 2.2: Nâng cấp Sảnh chính & Cổng vào thi (`lobby-view.ts`: tách rõ Phòng Thi & Lớp Học Azota vs Góc Tự Luyện, luồng PIN/lớp/QR 1-2 chạm trên mobile) (`tsc` 0 errors, `125/125` tests, `index-*.js` 154.39 KB)
 - [x] Đợt 2.3: Nâng cấp Quản lý Lớp học & Live Proctoring Dashboard (`classroom-manager.ts`: 3 trạng thái Đã nộp/Đang làm/Chưa thi, viền cảnh báo vi phạm + nút Thu bài ngay, nút Xuất Excel) (`tsc` 0 errors, `125/125` tests, `index-*.js` 154.39 KB)
 - [x] Đợt 2.4: Nâng cấp `azota-exam-studio.ts` & `homework-grading-canvas.ts` (Split-view đề gốc + KaTeX preview, thanh công cụ chấm bài nổi rõ hỗ trợ chuột & chạm) (`tsc` 0 errors, `125/125` tests, `index-*.js` 154.39 KB)
+- [x] **E2E Browser QA & Final Release Gate:** Playwright E2E PASS trên Desktop (`1440x900`) & Mobile (`390x844`), `tsc` 0 errors, `125/125` Vitest tests PASS, `dist/assets/index-*.js` `154.50 kB`, đã gộp về `main` và `git push`.
