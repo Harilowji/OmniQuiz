@@ -176,12 +176,13 @@ export class HomeworkGradingCanvasModal {
     const canvas = modal.querySelector('#hw-grading-canvas') as HTMLCanvasElement;
     const ctx = canvas.getContext('2d');
 
+    this.activeTool = 'pen';
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.src = opts.imageUrl;
     await new Promise<void>((resolve) => {
       img.onload = () => resolve();
       img.onerror = () => resolve();
+      img.src = opts.imageUrl;
     });
     this.bgImage = img;
 

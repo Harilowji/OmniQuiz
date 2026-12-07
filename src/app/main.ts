@@ -1824,6 +1824,21 @@ export class OmniQuizApp {
   public async joinRoomByPin(pin: string, fullName = 'Học Viên', sbd = '12A1'): Promise<void> {
     await this.handleJoinOnlineRoom(pin, fullName, sbd);
   }
+
+  public async openHomeworkGradingModal(opts: {
+    studentName: string;
+    imageUrl: string;
+    maxScore?: number;
+    onSave?: (result: { blob: Blob; score: number; comment: string }) => Promise<void> | void;
+  }): Promise<void> {
+    const { homeworkGradingCanvas } = await import('../features/homework/homework-grading-canvas');
+    await homeworkGradingCanvas.openGradingModal({
+      studentName: opts.studentName,
+      imageUrl: opts.imageUrl,
+      maxScore: opts.maxScore ?? 10,
+      onSave: opts.onSave || (async () => {}),
+    });
+  }
 }
 
 declare global {
