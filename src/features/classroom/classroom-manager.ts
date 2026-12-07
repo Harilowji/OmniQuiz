@@ -322,6 +322,8 @@ export class ClassroomManager {
     this.openHostDashboard(roomCode);
   }
 
+  private currentFilter: 'all' | 'submitted' | 'online' | 'not_started' = 'all';
+
   private renderDashboardModalContent(students: ClassroomStudentState[]): void {
     const container = document.getElementById('proctor-students-container');
     if (!container) return;
@@ -337,55 +339,102 @@ export class ClassroomManager {
       return;
     }
 
+    const submittedList = students.filter((s) => s.status === 'submitted');
+    const onlineList = students.filter((s) => s.status !== 'submitted' && s.answeredCount > 0);
+    const notStartedList = students.filter((s) => s.status !== 'submitted' && s.answeredCount === 0);
+
+    const filtered =
+      this.currentFilter === 'submitted'
+        ? submittedList
+        : this.currentFilter === 'online'
+        ? onlineList
+        : this.currentFilter === 'not_started'
+        ? notStartedList
+        : students;
+
     container.innerHTML = `
-      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px;">
-        ${students
-          .map((s) => {
-            const isWarning = s.tabSwitches > 0;
-            const progressPercent = s.totalQuestions > 0 ? Math.round((s.answeredCount / s.totalQuestions) * 100) : 0;
-            const borderCol = isWarning ? '#ef4444' : s.status === 'submitted' ? '#10b981' : 'rgba(0, 240, 255, 0.25)';
-            const bgGlow = isWarning ? 'rgba(239, 68, 68, 0.08)' : 'rgba(15, 23, 42, 0.6)';
+      <div class="proctor-summary-bar">
+        <button type="button" class="proctor-filter-pill ${this.currentFilter === 'all' ? 'active' : ''}" data-filter="all">
+          Tất cả (${students.length})
+        </button>
+        <button type="button" class="proctor-filter-pill status-submitted ${this.currentFilter === 'submitted' ? 'active' : ''}" data-filter="submitted">
+          ✅ Đã nộp (${submittedList.length})
+        </button>
+        <button type="button" class="proctor-filter-pill status-online ${this.currentFilter === 'online' ? 'active' : ''}" data-filter="online">
+          ✍️ Đang làm (${onlineList.length})
+        </button>
+        <button type="button" class="proctor-filter-pill status-idle ${this.currentFilter === 'not_started' ? 'active' : ''}" data-filter="not_started">
+          ⏳ Chưa thi (${notStartedList.length})
+        </button>
+      </div>
 
-            return `
-              <div style="
-                background: ${bgGlow}; border: 1px solid ${borderCol}; border-radius: 14px; padding: 14px;
-                display: flex; flex-direction: column; gap: 8px; transition: all 0.2s ease;
-              ">
-                <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-                  <div>
-                    <strong style="color: #f8fafc; font-size: 0.95rem;">${escapeHtml(s.studentName)}</strong>
-                    ${s.candidateSbd ? `<span style="font-size: 0.75rem; color: #94a3b8; display: block;">SBD: ${escapeHtml(s.candidateSbd)}</span>` : ''}
-                  </div>
-                  ${
-                    isWarning
-                      ? `<span style="background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444; font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; font-weight: 700;">⚠️ Rời tab (${s.tabSwitches})</span>`
-                      : s.status === 'submitted'
-                      ? `<span style="background: rgba(16, 185, 129, 0.2); color: #34d399; font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; font-weight: 700;">Đã nộp: ${s.score ?? 0}đ</span>`
-                      : `<span style="background: rgba(0, 240, 255, 0.1); color: #00f0ff; font-size: 0.72rem; padding: 2px 8px; border-radius: 6px;">Đang làm câu ${s.currentQuestion}</span>`
-                  }
-                </div>
+      <div class="proctor-table-wrap">
+        <table class="proctor-table">
+          <thead>
+            <tr>
+              <th>Thí sinh / SBD</th>
+              <th>Trạng thái</th>
+              <th>Tiến độ</th>
+              <th>Vi phạm chuyển tab</th>
+              <th>Thao tác</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered
+              .map((s) => {
+                const isWarning = s.tabSwitches > 0;
+                const progressPercent = s.totalQuestions > 0 ? Math.round((s.answeredCount / s.totalQuestions) * 100) : 0;
+                const statusBadge =
+                  s.status === 'submitted'
+                    ? `<span class="proctor-badge submitted">✅ Đã nộp (${s.score ?? 0}đ)</span>`
+                    : s.answeredCount === 0
+                    ? `<span class="proctor-badge idle">⏳ Chưa thi</span>`
+                    : `<span class="proctor-badge online">✍️ Đang làm câu ${s.currentQuestion}</span>`;
 
-                <!-- Progress bar -->
-                <div style="margin-top: 4px;">
-                  <div style="display: flex; justify-content: space-between; font-size: 0.75rem; color: #94a3b8; margin-bottom: 3px;">
-                    <span>Tiến độ: ${s.answeredCount}/${s.totalQuestions}</span>
-                    <span>${progressPercent}%</span>
-                  </div>
-                  <div style="height: 6px; background: rgba(255,255,255,0.08); border-radius: 3px; overflow: hidden;">
-                    <div style="width: ${progressPercent}%; height: 100%; background: ${isWarning ? '#ef4444' : '#00f0ff'}; transition: width 0.3s ease;"></div>
-                  </div>
-                </div>
-                ${
-                  s.status !== 'submitted'
-                    ? `<button type="button" class="btn-force-submit" data-student-id="${escapeHtml(s.studentId)}" data-session-id="${escapeHtml(s.sessionId || '')}" style="margin-top: 6px; background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.5); color: #fca5a5; border-radius: 8px; padding: 6px 10px; font-size: 0.78rem; font-weight: 700; cursor: pointer;">⏹️ Thu bài ngay</button>`
-                    : ''
-                }
-              </div>
-            `;
-          })
-          .join('')}
+                return `
+                  <tr class="proctor-row ${isWarning ? 'violation-alert' : ''}">
+                    <td>
+                      <div class="proctor-student-name">${escapeHtml(s.studentName)}</div>
+                      ${s.candidateSbd ? `<div class="proctor-student-sbd">SBD: ${escapeHtml(s.candidateSbd)}</div>` : ''}
+                    </td>
+                    <td>${statusBadge}</td>
+                    <td>
+                      <div class="proctor-progress-cell">
+                        <span>${s.answeredCount}/${s.totalQuestions} (${progressPercent}%)</span>
+                        <div class="proctor-progress-track">
+                          <div class="proctor-progress-fill ${isWarning ? 'warn' : ''}" style="width: ${progressPercent}%;"></div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      ${
+                        isWarning
+                          ? `<span class="proctor-violation-badge">⚠️ ${s.tabSwitches} lần rời tab</span>`
+                          : `<span class="proctor-clean-badge">✓ Bình thường</span>`
+                      }
+                    </td>
+                    <td>
+                      ${
+                        s.status !== 'submitted'
+                          ? `<button type="button" class="btn-force-submit" data-student-id="${escapeHtml(s.studentId)}" data-session-id="${escapeHtml(s.sessionId || '')}">⏹️ Thu bài ngay</button>`
+                          : `<span style="color: #94a3b8; font-size: 0.82rem;">Hoàn tất</span>`
+                      }
+                    </td>
+                  </tr>
+                `;
+              })
+              .join('')}
+          </tbody>
+        </table>
       </div>
     `;
+
+    container.querySelectorAll<HTMLButtonElement>('.proctor-filter-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.currentFilter = (btn.dataset.filter as typeof this.currentFilter) || 'all';
+        this.renderDashboardModalContent(students);
+      });
+    });
 
     container.querySelectorAll<HTMLButtonElement>('.btn-force-submit').forEach((btn) => {
       btn.addEventListener('click', () => {
