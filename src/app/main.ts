@@ -16,6 +16,11 @@ import { examView } from '../features/study-modes/exam/exam-view';
 import { practiceView } from '../features/study-modes/practice/practice-view';
 import { multiplayerRoomService } from '../features/multiplayer/room-service';
 import { themeManager } from '../features/theme/theme-manager';
+import { bindAuthModalEvents } from './auth-modal';
+import { bindAzotaProEntrypoints } from './azota-entrypoints';
+import { showProctoringBanner, showProctoringModal } from './proctoring-ui';
+import { showResultsModal as renderResultsModal } from './results-modal';
+import { showRoomShareModal as renderRoomShareModal } from './room-share-modal';
 import { shuffleExam } from '../features/exam-engine/exam-shuffle';
 import { errorTracker } from '../shared/telemetry/error-tracker';
 import { animeMascot } from '../features/mascot/anime-mascot';
@@ -992,85 +997,7 @@ export class OmniQuizApp {
   }
 
   private showResultsModal(report: ExamAnalyticsReport): void {
-    const modal = document.getElementById('results-modal') || document.getElementById('summary-modal');
-    if (!modal) return;
-
-    // Anime Hunter RPG Victory Rank Badge & EXP Notification
-    const rankEl = document.getElementById('modal-anime-rank-badge');
-    const pct = report.scorePercentage;
-    let rankBadge = 'D';
-    let rankColor = '#94a3b8';
-    let rankTitle = '🌱 Học Viên Tập Sự (Rank D)';
-    if (pct >= 90) {
-      rankBadge = 'S';
-      rankColor = '#fbbf24';
-      rankTitle = '👑 Huyền Thoại Tri Thức (S-Rank)';
-    } else if (pct >= 80) {
-      rankBadge = 'A';
-      rankColor = '#a855f7';
-      rankTitle = '⚡ Đại Pháp Sư Luyện Đề (A-Rank)';
-    } else if (pct >= 65) {
-      rankBadge = 'B';
-      rankColor = '#00f0ff';
-      rankTitle = '⚔️ Hiệp Sĩ Khảo Thí (B-Rank)';
-    } else if (pct >= 50) {
-      rankBadge = 'C';
-      rankColor = '#22c55e';
-      rankTitle = '🛡️ Vệ Binh Ôn Thi (C-Rank)';
-    }
-
-    if (rankEl) {
-      rankEl.innerHTML = `
-        <div style="display: inline-flex; align-items: center; gap: 8px; background: rgba(15, 23, 42, 0.7); border: 1.5px solid ${rankColor}; padding: 6px 16px; border-radius: 999px; margin-bottom: 8px; box-shadow: 0 0 15px ${rankColor}44;">
-          <span style="background: ${rankColor}; color: #090d16; font-weight: 900; font-size: 0.95rem; width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;">${rankBadge}</span>
-          <strong style="color: ${rankColor}; font-size: 0.92rem;">${rankTitle}</strong>
-        </div>
-      `;
-    }
-
-    const scoreCircle = document.getElementById('modal-score-num') || document.getElementById('modal-score');
-    if (scoreCircle) scoreCircle.textContent = `${report.scorePercentage}`;
-
-    const txtCorrect = document.getElementById('stat-modal-correct') || document.getElementById('modal-correct');
-    if (txtCorrect) txtCorrect.textContent = `${report.correctCount}`;
-
-    const txtWrong = document.getElementById('stat-modal-wrong') || document.getElementById('modal-incorrect');
-    if (txtWrong) txtWrong.textContent = `${report.wrongCount}`;
-
-    const txtUnattempted = document.getElementById('modal-unattempted');
-    if (txtUnattempted) txtUnattempted.textContent = `${report.unansweredCount}`;
-
-    const txtTime = document.getElementById('stat-modal-time') || document.getElementById('modal-pacing');
-    if (txtTime) {
-      txtTime.textContent = report.averageTimePerQuestion > 0
-        ? `${Math.round(report.averageTimePerQuestion)}s/câu`
-        : '--';
-    }
-
-    const violationsEl = document.getElementById('modal-violations');
-    if (violationsEl) {
-      violationsEl.textContent = `${report.violations.length}`;
-      const boxViolations = document.getElementById('modal-box-violations');
-      if (boxViolations) boxViolations.style.display = report.violations.length > 0 ? 'block' : 'none';
-    }
-
-    // Render Radar Chart
-    const radarCanvas = document.getElementById('radar-canvas') as HTMLCanvasElement | null;
-    if (radarCanvas) {
-      void import('../features/analytics/analytics-service').then(({ analyticsService }) => {
-        analyticsService.renderRadarChart(radarCanvas, report.subjectRadar);
-      });
-    }
-
-    // Render Time Distribution Chart
-    const timeCanvas = document.getElementById('time-dist-canvas') as HTMLCanvasElement | null;
-    if (timeCanvas) {
-      void import('../features/analytics/analytics-service').then(({ analyticsService }) => {
-        analyticsService.renderTimeDistributionChart(timeCanvas, report.timeDistribution);
-      });
-    }
-
-    modal.style.display = 'flex';
+    renderResultsModal(report);
   }
 
   /**
@@ -1615,136 +1542,18 @@ export class OmniQuizApp {
   }
 
   private showProctoringBanner(msg: string): void {
-    let banner = document.getElementById('proctoring-banner');
-    if (!banner) {
-      banner = document.createElement('div');
-      banner.id = 'proctoring-banner';
-      banner.style.position = 'fixed';
-      banner.style.top = '0';
-      banner.style.left = '0';
-      banner.style.right = '0';
-      banner.style.background = '#ef4444';
-      banner.style.color = '#fff';
-      banner.style.padding = '10px';
-      banner.style.textAlign = 'center';
-      banner.style.fontWeight = 'bold';
-      banner.style.zIndex = '50';
-      document.body.appendChild(banner);
-    }
-    banner.textContent = `⚠️ CẢNH BÁO VI PHẠM: ${msg}`;
-    banner.style.display = 'block';
-    setTimeout(() => {
-      if (banner) banner.style.display = 'none';
-    }, 4000);
+    showProctoringBanner(msg);
   }
 
   private showProctoringModal(msg: string, resumeCallback: () => void): void {
-    const modal = document.getElementById('proctoring-modal') || document.getElementById('anticheat-modal');
-    if (!modal) {
-      alert(`⚠️ CẢNH BÁO VI PHẠM LẦN 2: ${msg}\nBấm OK để tiếp tục làm bài.`);
-      resumeCallback();
-      return;
-    }
-
-    const txt = modal.querySelector('.proctoring-modal-text') || document.getElementById('anticheat-desc');
-    if (txt) txt.textContent = msg;
-
-    const pill = document.getElementById('anticheat-pill');
-    if (pill) pill.textContent = 'Số lần vi phạm: 2/3 (Cảnh báo nghiêm trọng!)';
-
-    modal.style.display = 'flex';
-
-    const resumeBtn = modal.querySelector('#btn-proctoring-resume') || document.getElementById('anticheat-ack-btn');
-    resumeBtn?.addEventListener(
-      'click',
-      () => {
-        modal.style.display = 'none';
-        resumeCallback();
-      },
-      { once: true }
-    );
+    showProctoringModal(msg, resumeCallback);
   }
 
   /**
    * Display Room PIN and Native Canvas QR Code Share Modal
    */
   public showRoomShareModal(pin: string, examTitle: string): void {
-    let modal = document.getElementById('room-share-modal');
-    if (!modal) {
-      modal = document.createElement('div');
-      modal.id = 'room-share-modal';
-      modal.style.cssText = `
-        position: fixed; inset: 0; z-index: 9996; background: rgba(9, 13, 22, 0.85);
-        backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 16px;
-      `;
-      document.body.appendChild(modal);
-    }
-
-    const shareUrl = `${window.location.origin}${window.location.pathname}?pin=${pin}`;
-
-    modal.innerHTML = `
-      <div style="
-        background: #0f172a; border: 1px solid rgba(0, 240, 255, 0.4); border-radius: 20px;
-        width: 95%; max-width: 480px; text-align: center; padding: 24px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.8);
-      ">
-        <h3 style="margin: 0 0 6px; color: #f8fafc; font-size: 1.25rem;">🎉 Đã Tạo Phòng Thi Trực Tuyến</h3>
-        <p style="margin: 0 0 16px; color: #94a3b8; font-size: 0.88rem;">${examTitle}</p>
-
-        <!-- PIN Display -->
-        <div style="background: rgba(0, 240, 255, 0.1); border: 2px dashed #00f0ff; border-radius: 12px; padding: 12px; margin-bottom: 16px;">
-          <span style="font-size: 0.8rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; display: block;">Mã PIN vào phòng</span>
-          <strong style="font-size: 2.4rem; color: #00f0ff; letter-spacing: 6px; font-family: monospace;">${pin}</strong>
-        </div>
-
-        <!-- Canvas QR Code -->
-        <div style="display: flex; justify-content: center; margin-bottom: 16px;">
-          <canvas id="share-modal-qr-canvas" width="200" height="200" style="border-radius: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.4);"></canvas>
-        </div>
-
-        <!-- Action Buttons -->
-        <div style="display: flex; flex-direction: column; gap: 8px;">
-          <button type="button" id="btn-copy-share-link" style="
-            background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2); color: #f8fafc;
-            padding: 10px; border-radius: 10px; cursor: pointer; font-size: 0.88rem; font-weight: 600;
-          ">📋 Sao chép đường link phòng thi</button>
-
-          <button type="button" id="btn-open-live-proctor" style="
-            background: linear-gradient(135deg, #00f0ff, #0284c7); border: none; color: #090d16;
-            padding: 11px; border-radius: 10px; cursor: pointer; font-size: 0.92rem; font-weight: 700;
-          ">📡 Mở Bảng Giám Sát Phòng Thi (Live)</button>
-
-          <button type="button" id="btn-close-room-share" style="
-            background: transparent; border: none; color: #94a3b8; padding: 8px; cursor: pointer; font-size: 0.85rem;
-          ">✕ Đóng cửa sổ</button>
-        </div>
-      </div>
-    `;
-
-    modal.style.display = 'flex';
-
-    // Render Canvas QR
-    const qrCanvas = modal.querySelector('#share-modal-qr-canvas') as HTMLCanvasElement | null;
-    if (qrCanvas) {
-      void import('../features/classroom/classroom-manager').then(({ classroomManager }) => {
-        classroomManager.renderQrToCanvas(qrCanvas, shareUrl, 200);
-      });
-    }
-
-    modal.querySelector('#btn-copy-share-link')?.addEventListener('click', () => {
-      void navigator.clipboard.writeText(shareUrl);
-      themeManager.showToast('✅ Đã sao chép link phòng thi vào bộ nhớ tạm!');
-    });
-
-    modal.querySelector('#btn-open-live-proctor')?.addEventListener('click', () => {
-      modal!.style.display = 'none';
-      void import('../features/classroom/classroom-manager').then(({ classroomManager }) => {
-        classroomManager.showTeacherDashboardModal(pin);
-      });
-    });
-
-    modal.querySelector('#btn-close-room-share')?.addEventListener('click', () => {
-      modal!.style.display = 'none';
-    });
+    renderRoomShareModal(pin, examTitle);
   }
 
   private updateExamHeaderInfo(exam: Exam): void {
@@ -1898,133 +1707,14 @@ export class OmniQuizApp {
   }
 
   private bindAuthModalEvents(): void {
-    const authModal = document.getElementById('auth-modal');
-    const authBtn = document.getElementById('btn-auth-toggle');
-    const closeBtn = document.getElementById('btn-close-auth-modal');
-    const tabLogin = document.getElementById('tab-btn-login');
-    const tabRegister = document.getElementById('tab-btn-register');
-    const loginForm = document.getElementById('auth-login-form') as HTMLFormElement | null;
-    const registerForm = document.getElementById('auth-register-form') as HTMLFormElement | null;
-    const alertBox = document.getElementById('auth-alert-box');
-
-    const showAlert = (msg: string, isError = false) => {
-      if (!alertBox) return;
-      alertBox.style.display = 'block';
-      alertBox.style.background = isError ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)';
-      alertBox.style.color = isError ? '#ef4444' : '#10b981';
-      alertBox.textContent = msg;
-    };
-
-    authBtn?.addEventListener('click', () => {
-      if (authModal) authModal.style.display = 'flex';
-    });
-    closeBtn?.addEventListener('click', () => {
-      if (authModal) authModal.style.display = 'none';
-    });
-
-    tabLogin?.addEventListener('click', () => {
-      tabLogin.classList.add('active');
-      tabRegister?.classList.remove('active');
-      if (loginForm) loginForm.style.display = 'block';
-      if (registerForm) registerForm.style.display = 'none';
-    });
-    tabRegister?.addEventListener('click', () => {
-      tabRegister.classList.add('active');
-      tabLogin?.classList.remove('active');
-      if (registerForm) registerForm.style.display = 'block';
-      if (loginForm) loginForm.style.display = 'none';
-    });
-
-    loginForm?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const { supabaseSync } = await import('../shared/db/supabase');
-      if (!supabaseSync.isConnected()) {
-        showAlert('Chưa cấu hình VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY. Hệ thống đang chạy ở Chế độ Cục bộ (Offline-First).', true);
-        return;
-      }
-      const email = (document.getElementById('login-email') as HTMLInputElement | null)?.value.trim() || '';
-      const password = (document.getElementById('login-password') as HTMLInputElement | null)?.value || '';
-      const res = await supabaseSync.signIn(email, password);
-      if (res.error) {
-        showAlert(res.error.message || 'Đăng nhập thất bại.', true);
-      } else {
-        showAlert('✅ Đăng nhập Supabase thành công!');
-        setTimeout(() => {
-          if (authModal) authModal.style.display = 'none';
-        }, 700);
-      }
-    });
-
-    registerForm?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const { supabaseSync } = await import('../shared/db/supabase');
-      if (!supabaseSync.isConnected()) {
-        showAlert('Chưa cấu hình VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY. Hệ thống đang chạy ở Chế độ Cục bộ (Offline-First).', true);
-        return;
-      }
-      const name = (document.getElementById('register-name') as HTMLInputElement | null)?.value.trim() || 'Học viên';
-      const email = (document.getElementById('register-email') as HTMLInputElement | null)?.value.trim() || '';
-      const password = (document.getElementById('register-password') as HTMLInputElement | null)?.value || '';
-      const role = ((document.getElementById('register-role') as HTMLSelectElement | null)?.value || 'student') as 'student' | 'teacher';
-      const res = await supabaseSync.signUp(email, password, name, role);
-      if (res.error) {
-        showAlert(res.error.message || 'Đăng ký thất bại.', true);
-      } else {
-        showAlert('✅ Đăng ký tài khoản thành công! Vui lòng kiểm tra email nếu cần xác nhận.');
-      }
-    });
-
-    document.getElementById('btn-auth-logout')?.addEventListener('click', async () => {
-      const { supabaseSync } = await import('../shared/db/supabase');
-      await supabaseSync.signOut();
-      if (authModal) authModal.style.display = 'none';
-    });
+    bindAuthModalEvents();
   }
 
   private bindAzotaProEntrypoints(): void {
-    const closeToolsIfOpen = () => {
-      const tm = document.getElementById('tools-modal');
-      if (tm) tm.style.display = 'none';
-    };
-
-    const openClasses = async () => {
-      closeToolsIfOpen();
-      const { openClassRosterModal } = await import('../features/classroom/azota-hub-modals');
-      await openClassRosterModal();
-    };
-
-    const openHomework = async () => {
-      closeToolsIfOpen();
-      const { openHomeworkHubModal } = await import('../features/classroom/azota-hub-modals');
-      await openHomeworkHubModal();
-    };
-
-    const openBank = async () => {
-      closeToolsIfOpen();
-      const { openQuestionBankMatrixModal } = await import('../features/classroom/azota-hub-modals');
-      openQuestionBankMatrixModal((exam) => {
-        this.openExamSetupModal(exam);
-      });
-    };
-
-    const openProctor = async () => {
-      closeToolsIfOpen();
-      const { classroomManager } = await import('../features/classroom/classroom-manager');
-      const pin = this.currentExam?.roomCode || '101201';
-      classroomManager.showTeacherDashboardModal(pin);
-    };
-
-    document.getElementById('btn-azota-classes')?.addEventListener('click', () => void openClasses());
-    document.getElementById('btn-tools-azota-classes')?.addEventListener('click', () => void openClasses());
-
-    document.getElementById('btn-azota-homework')?.addEventListener('click', () => void openHomework());
-    document.getElementById('btn-tools-azota-homework')?.addEventListener('click', () => void openHomework());
-
-    document.getElementById('btn-azota-bank')?.addEventListener('click', () => void openBank());
-    document.getElementById('btn-tools-azota-bank')?.addEventListener('click', () => void openBank());
-
-    document.getElementById('btn-azota-proctor')?.addEventListener('click', () => void openProctor());
-    document.getElementById('btn-tools-azota-proctor')?.addEventListener('click', () => void openProctor());
+    bindAzotaProEntrypoints(
+      (exam) => this.openExamSetupModal(exam),
+      () => this.currentExam?.roomCode,
+    );
   }
 }
 

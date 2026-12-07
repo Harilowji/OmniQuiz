@@ -1,21 +1,13 @@
-# OmniQuiz PRO - Full-Stack CBT Platform
-# Production-ready Node.js container with static asset serving & RESTful API
-FROM node:20-alpine
-
+# OmniQuiz PRO - Production Static PWA Container
+FROM node:22-alpine AS builder
 WORKDIR /app
-
-# Install dependencies with caching
 COPY package*.json ./
-RUN npm ci --only=production
-
-# Copy application source code
+RUN npm ci
 COPY . .
+RUN npm run build
 
-# Expose application port
-EXPOSE 3000
-
-ENV NODE_ENV=production
-ENV PORT=3000
-
-# Start Full-Stack Server
-CMD ["node", "server.js"]
+FROM nginx:alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/dist /usr/share/nginx/html
+EXPOSE 80
+CMD ["nginx", "-g", "daemon off;"]
