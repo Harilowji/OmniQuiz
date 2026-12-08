@@ -35,11 +35,12 @@
   <img src="assets/dividers/divider.svg" alt="Divider" width="100%" />
 </div>
 
-## 📸 Visual Tour & Trải Nghiệm Giao Diện (Product Showcase)
+## Visual Tour & Trải Nghiệm Giao Diện (Product Showcase)
 
 Dưới đây là hình ảnh thực tế từ nền tảng **OmniQuiz PRO (CBT Studio 2.5)** qua từng chế độ vận hành:
 
-### 1. 🍱 Bento Grid Lobby & Floating Island Dock (CBT Studio 2.5 Hero View)
+### 1. Bento Grid Lobby & Floating Island Dock (CBT Studio 2.5 Hero View)
+
 > Sảnh chờ tương tác chuẩn công thái học với bố cục **Bento Grid** hiện đại, thanh điều hướng **Floating Island Dock** hỗ trợ phóng tỷ lệ mặc định 110% (1.1x) trên Desktop/Tablet, tự động thích ứng với PWA Offline Indicator và kho đề mẫu phong phú.
 
 <div align="center">
@@ -53,7 +54,8 @@ Dưới đây là hình ảnh thực tế từ nền tảng **OmniQuiz PRO (CBT 
 
 ---
 
-### 2. 📝 Phòng Khảo Thí Chuẩn Hóa & Bảng Điều Hướng Câu Hỏi (CBT Exam & Question Palette)
+### 2. Phòng Khảo Thí Chuẩn Hóa & Bảng Điều Hướng Câu Hỏi (CBT Exam & Question Palette)
+
 > Mô phỏng phòng thi trực tuyến tiêu chuẩn quốc tế (Digital SAT, ACT, THPT Quốc Gia). Đồng hồ đếm ngược delta thời gian thực, bảng điều hướng trạng thái 4 màu sắc và thanh thống kê Sticky Stats Bar không giật lag.
 
 <div align="center">
@@ -67,7 +69,8 @@ Dưới đây là hình ảnh thực tế từ nền tảng **OmniQuiz PRO (CBT 
 
 ---
 
-### 3. 📱 Thiết Kế Thích Ứng Di Động (Mobile Ergonomics & Bottom Sheet)
+### 3. Thiết Kế Thích Ứng Di Động (Mobile Ergonomics & Bottom Sheet)
+
 > Tối ưu hóa 100% công thái học di dộng: Giữ tỷ lệ scale gốc 100% trên màn hình nhỏ (<768px), Question Palette chuyển thành **Mobile Drawer Bottom Sheet** vuốt chạm tự nhiên, tích hợp Floating Action Button (FAB).
 
 <div align="center">
@@ -76,7 +79,8 @@ Dưới đây là hình ảnh thực tế từ nền tảng **OmniQuiz PRO (CBT 
 
 ---
 
-### 4. 🌙 Chế Độ Midnight Cyber & Hiển Thị Code Snippets Chuẩn IDE
+### 4. Chế Độ Midnight Cyber & Hiển Thị Code Snippets Chuẩn IDE
+
 > Trải nghiệm làm bài thi lập trình và khoa học tự nhiên đỉnh cao với nền tối Cyberpunk dịu mắt và bộ highlight cú pháp đa ngôn ngữ.
 
 <div align="center">
@@ -87,9 +91,8 @@ Dưới đây là hình ảnh thực tế từ nền tảng **OmniQuiz PRO (CBT 
 * **Công thức Toán KaTeX & Hóa học:** Biên dịch công thức toán phức tạp, ma trận, tích phân theo thời gian thực mà không gây sụt giảm khung hình.
 * **Chế độ gạch bỏ loại suy (`Strikethrough / Elimination`):** Thí sinh có thể nhấn nút `̶S̶` hoặc phím tắt <kbd>E</kbd> để gạch bỏ các phương án sai, giảm tải áp lực nhận thức.
 
----
-
 ### 5. 📊 Báo Cáo Kết Quả Chuyên Sâu, Phân Tích Radar & Thẻ Khoe Điểm (Viral Score Card)
+
 > Đánh giá chi tiết năng lực học sinh sau khi nộp bài với biểu đồ Radar đa chiều, thống kê tốc độ làm bài (Pacing Matrix), xuất PDF in ấn và **Tạo Thẻ Khoe Điểm (Shareable Viral Card)** để chia sẻ lên mạng xã hội.
 
 <div align="center">
@@ -99,6 +102,7 @@ Dưới đây là hình ảnh thực tế từ nền tảng **OmniQuiz PRO (CBT 
 ---
 
 ### 6. 🎨 Hệ Thống 4 Bộ Giao Diện & Hình Nền Động 120 FPS
+
 > Tùy biến không gian học tập theo cảm xúc cá nhân với 4 bảng màu được nghiên cứu công thái học:
 
 | 🌿 **Emerald Academy** | 🌌 **Midnight Cyber** |
@@ -119,9 +123,9 @@ Dưới đây là hình ảnh thực tế từ nền tảng **OmniQuiz PRO (CBT 
   <img src="assets/dividers/divider.svg" alt="Divider" width="100%" />
 </div>
 
-## 🌸 Azota Anime Edition — Hệ Sinh Thái Trắc Nghiệm Thông Minh & Gamification 2026 (Phase 4.0)
+## Azota Anime Edition — Hệ Sinh Thái Trắc Nghiệm Thông Minh & Gamification 2026 (Phase 4.0)
 
-OmniQuiz PRO 2.5 tích hợp gói nâng cấp chiến lược **"Azota Phong Cách Anime 4.0"** giải quyết triệt để các bài toán hóc búa của đề thi thực tế Việt Nam:
+OmniQuiz PRO 2.5 tích hợp gói nâng cấp chiến lược "Azota Phong Cách Anime 4.0" giải quyết triệt để các bài toán hóc búa của đề thi thực tế Việt Nam:
 
 ```mermaid
 flowchart LR
@@ -132,7 +136,8 @@ flowchart LR
     E --> F["🌸 Anime Sensei & Victory RPG<br/>(Hỏi Sâu / Tạo Câu Tương Tự / S-Rank Victory)"]
 ```
 
-### 1. ⚡ Bộ Phân Tích Đề Thông Minh Parser Engine 4.0 (Multi-Format Document Engine)
+### 1. Bộ Phân Tích Đề Thông Minh Parser Engine 4.0 (Multi-Format Document Engine)
+
 * **Dung sai động & Khử lệch dòng chỉ số trên/dưới trong PDF:** Áp dụng dung sai thích ứng theo chiều cao chữ trung bình $\Delta Y \le \max(4.5, h_{\text{line}} \times 0.55)$ và thuật toán gom cụm chỉ số trên/dưới ($x^2$, $\text{H}_2\text{O}$), tự động phát hiện layout chia 2 cột.
 * **Bảo toàn công thức Toán OMML & Đáp án tô màu trong Word `.docx`:** Trích xuất cấu trúc XML từ `word/document.xml` bằng `JSZip`, tự động chuyển đổi thẻ `<m:oMath>` sang cú pháp chuẩn LaTeX `$...$`; nhận diện đáp án tô màu chữ đỏ (`<w:color>`), màu nền (`<w:highlight>`, `<w:shd>`) và gạch chân (`<u>`) gắn cờ `[CORRECT_OPT]`.
 * **Thuật toán Sequential Anchor Splitting chống cắt nhầm chữ cái:** Phân tích thứ tự vị trí xuất hiện của nhãn $A \to B \to C \to D$, bảo toàn 100% văn bản hình học và hóa học chứa chữ cái $B, C, D$ (*"Cho tam giác ABC. Tính góc B."*).
@@ -142,7 +147,8 @@ flowchart LR
   * **Phần III:** Trắc nghiệm trả lời ngắn / điền số (`short_answer`).
 * **Bóc tách Bảng đáp án cuối trang & Hướng dẫn giải chi tiết:** Tự động tách bảng đáp án cuối file và gán hướng dẫn giải tương ứng vào từng câu hỏi (`question.explanation`).
 
-### 2. 📋 Trình Soát Đề Chia Đôi Màn Hình Smart Review Editor 2.0
+### 2. Trình Soát Đề Chia Đôi Màn Hình Smart Review Editor 2.0
+
 * **Đồng bộ cuộn 2 chiều (Bi-directional Sync Scroll):** Cột trái (40% văn bản gốc có neo `raw-question-anchor`) và Cột phải (60% thẻ câu hỏi Bento) tự động cuộn đồng bộ mượt mà khi người dùng tương tác ở bất kỳ bên nào.
 * **Xem trước công thức Toán tức thì (Live KaTeX Preview):** Khung xem trước công thức hiển thị động ngay dưới ô nhập liệu khi gõ công thức chứa `$ ... $`.
 * **Dán ảnh chụp màn hình trực tiếp bằng `Ctrl+V` (Clipboard Image Paste):** Tự động bắt ảnh từ Clipboard, nén sang WebP độ phân giải cao qua `<canvas>` và đính kèm vào câu hỏi.
@@ -151,20 +157,23 @@ flowchart LR
   * Bộ chuyển đổi loại câu hỏi (`4 lựa chọn ABCD` $\leftrightarrow$ `Đúng/Sai 4 ý` $\leftrightarrow$ `Trả lời ngắn`).
   * Quản lý phân lớp độ cao `z-index: 9990` không che khuất thông báo Toast.
 
-### 3. 🛡️ Cơ Sở Dữ Liệu Supabase RLS & Hàng Đợi Ngoại Tuyến (Offline Sync Queue)
+### 3. Cơ Sở Dữ Liệu Supabase RLS & Hàng Đợi Ngoại Tuyến (Offline Sync Queue)
+
 * **Kho đáp án bí mật `question_secret_keys` chống lộ đề F12:** Tách biệt hoàn toàn khỏi bảng `questions`. Chính sách Row Level Security (RLS) khóa cứng quyền truy cập từ tài khoản học sinh trong chế độ thi chính thức.
 * **Giao dịch chấm điểm nguyên tử `submit_exam` RPC:** Chấm điểm an toàn tại Server với quyền `SECURITY DEFINER` cho cả 3 dạng câu hỏi (hỗ trợ thang điểm chuẩn 0.1 - 0.25 - 0.5 - 1.0 cho câu Đúng/Sai 4 ý), đồng thời tự động tính toán và cập nhật EXP, Level (150 EXP/cấp), Rank tier (`D` $\to$ `S`) và Streak rèn luyện vào bảng `profiles`.
 * **Đồng bộ đám mây 2 chiều & Offline Queue:** Tự động đồng bộ hồ sơ học viên giữa `localStorage` và Supabase khi đăng nhập; khi mất kết nối mạng, các giao dịch nộp bài tự động lưu vào hàng đợi `pendingSyncQueue` trên `Dexie.js` và tự động đẩy lên máy chủ ngay khi có mạng trở lại.
 
 ### 4. 📡 Phòng Thi Trực Tuyến & Bảng Giám Sát Giáo Viên (Live Proctoring Dashboard)
+
 * **Khởi tạo phòng thi mã 6 số & Mã QR Canvas tự sinh:** Sinh mã PIN 6 số và vẽ mã QR trực tiếp bằng `<canvas>` không cần thư viện ngoài nặng nề, cho phép học sinh quét mã hoặc nhập PIN OTP 6 ô trên sảnh chính để vào thi ngay.
 * **Giám sát thời gian thực (Supabase Realtime Presence & Broadcast):** Màn hình Dashboard dành cho giáo viên hiển thị trực tuyến tiến độ của từng học sinh (đang làm câu mấy, số câu đã khoanh, cảnh báo đỏ tức thì khi học sinh chuyển tab hoặc thu nhỏ trình duyệt).
 * **Xuất bảng điểm Excel / CSV chuẩn tiếng Việt:** Xuất toàn bộ kết quả phòng thi ra tệp `.csv` có mã UTF-8 BOM (`\uFEFF`) để mở trực tiếp trên Microsoft Excel hiển thị tiếng Việt có dấu 100% không bị lỗi font.
 
 ### 5. 🌸 Anime Academy RPG & Trợ Lý AI Sensei Tương Tác
+
 * **AI Sensei giải thích theo ngữ cảnh:** Khi học sinh chọn đáp án sai ở chế độ Luyện tập, Sensei hiển thị lời giải chi tiết trong khung thoại Anime và cung cấp 2 nút hành động:
-  * `"📖 Hỏi Sensei sâu hơn"`: Mở bảng phân tích từng bước, bản chất hiện tượng và bẫy đề thi từ AI Tutor.
-  * `"🎯 Tạo câu hỏi tương tự"`: Sinh ngay 1 câu hỏi biến thể cùng dạng để học sinh luyện lại ngay tại chỗ.
+  * `"📖 Hỏi Sensei sâu hơn":` Mở bảng phân tích từng bước, bản chất hiện tượng và bẫy đề thi từ AI Tutor.
+  * `"🎯 Tạo câu hỏi tương tự":` Sinh ngay 1 câu hỏi biến thể cùng dạng để học sinh luyện lại ngay tại chỗ.
 * **Tùy chọn Bật/Tắt Mascot trong Cài Đặt:** Lưu trạng thái vào `localStorage`, giải phóng tài nguyên CPU/RAM khi tắt.
 * **Màn hình vinh danh chiến thắng Anime RPG (Victory Screen):** Huy hiệu phân hạng (`S-Rank` $\ge 9.0$, `A-Rank` $\ge 8.0$, `B-Rank` $\ge 6.5$, `C-Rank` $\ge 5.0$, `D-Rank` $< 5.0$), thanh tiến độ EXP hiệu ứng Level Up, biểu đồ Radar kỹ năng và nút tải thẻ khoe điểm 1200x630 OpenGraph Canvas chất lượng cao.
 
@@ -238,19 +247,22 @@ flowchart TD
 ## ⚡ 8 Trụ Cột Năng Lực Đột Phá (Core Capabilities)
 
 ### 1. 🚀 Khóa Cứng Hiệu Năng 120 FPS (High-Refresh Engine)
+
 * **Tách luồng Render bằng OffscreenCanvas:** Di chuyển toàn bộ tính toán tọa độ hạt và vẽ canvas nền vào `background-canvas.worker.ts` qua cơ chế `transferControlToOffscreen()`. Luồng chính hoàn toàn không bị chiếm dụng frame rendering.
 * **Tăng tốc phần cứng GPU (Hardware Acceleration):** Các thành phần giao diện động (`.question-block`, `.palette-sidebar`, `.flashcard-card`) được gắn cờ `transform: translate3d(0,0,0)` và `will-change: transform`, triệt tiêu reflow và đạt chuẩn frame budget `<8.33ms`.
 
 ---
 
 ### 2. 📴 100% PWA Offline Mode & Caching Toàn Diện
+
 * **Tích hợp `vite-plugin-pwa` & Workbox:** Tự động tạo Service Worker tiền lưu trữ (precache) toàn bộ tài nguyên cốt lõi (HTML, CSS, JS bundles, KaTeX webfonts, ảnh mẫu, audio).
 * **Độc lập hoàn toàn với kết nối mạng:** Thí sinh có thể ngắt kết nối Internet hoàn toàn trong suốt quá trình làm bài thi, hệ thống vẫn lưu bài làm trơn tru vào IndexedDB và tự động đồng bộ khi có mạng trở lại.
-* **Huy hiệu PWA Indicator Badge:** Tự động hiển thị trạng thái *"Ngoại tuyến (Offline Mode) - Sẵn sàng làm bài"* khi mất mạng.
+* **Huy hiệu PWA Indicator Badge:** Tự động hiển thị trạng thái "Ngoại tuyến (Offline Mode) - Sẵn sàng làm bài" khi mất mạng.
 
 ---
 
 ### 3. 🛡️ An Ninh Khảo Thí & Chống Gian Lận Đa Tầng (Enterprise Grade A+)
+
 * **Vệ sinh DOM tập trung (DOMPurify XSS Shield):** Toàn bộ đề thi, câu hỏi và giải thích từ file DOCX/PDF/JSON được lọc sạch qua cấu hình whitelist nghiêm ngặt trong `src/shared/security/sanitizer.ts`, ngăn chặn 100% nguy cơ Stored DOM XSS.
 * **Chống Brute-Force mã PIN phòng thi:** Hệ thống kiểm soát tần suất nhập PIN với thuật toán lũy kế (khóa 30 giây sau 5 lần nhập sai liên tiếp).
 * **Idempotent Exam Submissions:** API nộp bài phòng thi sử dụng cơ chế kiểm tra idempotent, ngăn chặn việc submit nhiều lần do click đúp hoặc rớt mạng gửi lại.
@@ -259,6 +271,7 @@ flowchart TD
 ---
 
 ### 4. 📄 Multi-Format Web Worker Parser 3.0 (Bộ Bóc Tách Đa Luồng Độc Lập)
+
 * **Xử lý tệp DOCX nâng cao:** Sử dụng `mammoth` kết hợp với `jszip` giải nén trực tiếp thư mục `word/media/`, bóc tách toàn bộ hình ảnh và sơ đồ minh họa câu hỏi thành base64 sạch sẽ.
 * **Bóc tách PDF thông minh:** Phân tích cấu trúc trang qua `pdfjs-dist`, xử lý font tiếng Việt có dấu, tự động trích xuất bảng đáp án cuối tài liệu (ví dụ: `1.A  2.B  3.C...`).
 * **Không làm đơ giao diện (Zero UI Freeze):** Toàn bộ quá trình giải nén, bóc tách text và regex ánh xạ câu hỏi diễn ra trên **Dedicated Web Worker**.
@@ -266,6 +279,7 @@ flowchart TD
 ---
 
 ### 5. 🎯 Tri-Mode Study Suite (Bộ 3 Chế Độ Khảo Thí & Rèn Luyện)
+
 * **1. Chế độ Khảo thí Bấm giờ (CBT Exam Mode):** Mô phỏng kỳ thi chính thức: giấu đáp án tuyệt đối trong `WeakMap Vault`, đồng hồ đếm ngược delta chính xác từng mili-giây, Question Palette trực quan.
 * **2. Chế độ Luyện tập Tự do (Practice Mode):** Hiển thị lời giải chi tiết ngay sau khi chọn phương án; tích hợp công cụ gạch loại suy (`̶S̶` / <kbd>E</kbd>) để loại bỏ đáp án gây nhiễu.
 * **3. Chế độ Lật Thẻ 3D & Ôn Tập Ngắt Quãng (Flashcards & SuperMemo SM-2):** Tự động chuyển đổi đề thi thành thẻ 3D lật hai mặt, tính toán hệ số ghi nhớ ($EF$) và xếp lịch ôn tập theo đường cong quên Ebbinghaus.
@@ -273,6 +287,7 @@ flowchart TD
 ---
 
 ### 6. 🌐 Phòng Thi Trực Tuyến Mã PIN 6 Số & Bảng Điểm Supabase Realtime
+
 * Giáo viên hoặc trưởng nhóm khởi tạo phòng thi trong 1 click, hệ thống sinh ngẫu nhiên mã PIN 6 số.
 * Thí sinh nhập mã PIN để tham gia phòng thi ngay lập tức mà không cần cài đặt ứng dụng.
 * Kết nối kênh **Supabase Realtime (Presence & Broadcast)** hiển thị danh sách thí sinh trực tuyến và cập nhật bảng xếp hạng điểm số (Live Leaderboard) theo thời gian thực.
@@ -280,20 +295,20 @@ flowchart TD
 ---
 
 ### 7. 💾 Local-First & Khôi Phục Phiên Thi Sự Cố (Crash Recovery)
+
 * Tự động lưu toàn bộ câu trả lời, cờ đánh dấu và thời gian còn lại vào cơ sở dữ liệu trình duyệt **Dexie.js (IndexedDB)** mỗi 2 giây.
 * Banner khôi phục phiên thi (`#recovery-banner`) tự động nhận diện bài thi chưa nộp khi mở lại tab hoặc sau sự cố cúp điện, cho phép tiếp tục bài thi ngay lập tức.
 
----
-
 ### 8. 🏆 Xuất Thẻ Khoe Điểm (Viral Score Card Generator) & Phiếu Điểm PDF
-* **Thẻ Khoe Điểm Mạng Xã Hội:** Sử dụng HTML-to-Canvas render thẻ kết quả chất lượng cao (tên thí sinh, điểm số, độ chính xác %, danh hiệu thành tích, mã QR xác thực).
-* **Xuất PDF chuẩn in ấn:** Tích hợp `jspdf` định dạng phiếu kết quả học tập chi tiết từng câu hỏi phục vụ in ấn và lưu trữ hồ sơ.
+
+* **Thẻ Khoe Điểm Mạng Xã Hội:** Sử dụng HTML-to-Canvas để render thẻ kết quả chất lượng cao, hiển thị tên thí sinh, điểm số, độ chính xác %, danh hiệu thành tích và mã QR xác thực.
+* **Xuất PDF chuẩn in ấn:** Tích hợp `jspdf` để tạo phiếu kết quả học tập chi tiết từng câu hỏi, phục vụ in ấn và lưu trữ hồ sơ.
 
 <div align="center">
   <img src="assets/dividers/divider.svg" alt="Divider" width="100%" />
 </div>
 
-## 📡 Danh Mục RESTful API & Endpoints
+## Danh Mục RESTful API & Endpoints
 
 | Phương thức | Endpoint | Chức năng | Phân quyền (Auth) |
 | :--- | :--- | :--- | :--- |
@@ -317,7 +332,7 @@ flowchart TD
   <img src="assets/dividers/divider.svg" alt="Divider" width="100%" />
 </div>
 
-## 🧪 Hệ Thống Kiểm Thử Tự Động (89/89 Tests Passed)
+## Hệ Thống Kiểm Thử Tự Động (89/89 Tests Passed)
 
 Toàn bộ hệ thống được bảo vệ bởi bộ kiểm thử tự động toàn diện:
 
@@ -382,13 +397,15 @@ npm test
   <img src="assets/dividers/divider.svg" alt="Divider" width="100%" />
 </div>
 
-## 🚀 Hướng Dẫn Cài Đặt & Khởi Chạy
+## Hướng Dẫn Cài Đặt & Khởi Chạy
 
 ### 1. Yêu Cầu Môi Trường
+
 * **Node.js:** Phiên bản `>= 18.0.0` (Khuyến nghị Node.js 20 LTS hoặc mới hơn)
 * **npm:** Phiên bản `>= 9.0.0`
 
 ### 2. Cài Đặt & Chạy Môi Trường Phát Triển
+
 ```bash
 # 1. Clone repository
 git clone https://github.com/Harilowji/OmniQuiz.git
@@ -401,7 +418,7 @@ npm install
 npm run dev
 ```
 
-👉 Mở trình duyệt và truy cập: **`http://localhost:3000`**
+Mở trình duyệt và truy cập: **`http://localhost:3000`**
 
 Nếu muốn chạy riêng **Vite Frontend Dev Server** (với Hot Module Replacement HMR):
 ```bash
@@ -409,6 +426,7 @@ npm run dev:vite
 ```
 
 ### 3. Kiểm Tra Kiểu Dữ Liệu & Biên Dịch Production
+
 ```bash
 # Kiểm tra TypeScript Strict Mode
 npm run typecheck
@@ -418,6 +436,7 @@ npm run build
 ```
 
 ### 4. Triển Khai Docker Container
+
 ```bash
 # Khởi chạy Docker container
 docker-compose up -d --build
@@ -449,7 +468,7 @@ docker-compose logs -f
   <img src="assets/dividers/divider.svg" alt="Divider" width="100%" />
 </div>
 
-## 📂 Cấu Trúc Mã Nguồn Dự Án (Project Structure)
+## Cấu Trúc Mã Nguồn Dự Án (Project Structure)
 
 ```
 quiz_app/
