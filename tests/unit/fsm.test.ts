@@ -43,7 +43,7 @@ describe('Exam State Machine & FSM Transition Engine', () => {
   beforeEach(() => {
     vi.spyOn(localDB, 'saveActiveSession').mockResolvedValue(undefined as unknown as string);
     vi.spyOn(localDB, 'saveAttempt').mockResolvedValue('attempt_id');
-    vi.spyOn(supabaseSync, 'syncAttemptToCloud').mockResolvedValue(true);
+    vi.spyOn(supabaseSync, 'syncAttemptToCloud').mockResolvedValue({ ok: true });
 
     fsm = new ExamStateMachine();
   });

@@ -113,10 +113,15 @@ export class MultiplayerRoomService {
     this.currentSession.status = 'in_progress';
     this.currentSession.startedAt = new Date().toISOString();
 
-    await supabaseSync.broadcastHostAction(this.currentSession.pin, 'START_EXAM', {
-      exam,
-      startedAt: this.currentSession.startedAt,
-    });
+    await supabaseSync.broadcastHostAction(
+      this.currentSession.pin,
+      'START_EXAM',
+      {
+        exam,
+        startedAt: this.currentSession.startedAt,
+      },
+      this.currentSession.hostId
+    );
   }
 
   /**

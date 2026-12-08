@@ -6,10 +6,42 @@
 import { createClient, type SupabaseClient, type RealtimeChannel } from '@supabase/supabase-js';
 import type { Exam, ExamAttempt, RoomParticipant, RoomSession } from '../types';
 
+const PIN_REGEX = /^\d{6}$/;
+
+export interface CloudSyncResult {
+  ok: boolean;
+  error?: string;
+}
+
+export interface CloudQuizzesResult {
+  quizzes: Exam[];
+  error: string | null;
+}
+
+export function isValidRoomPin(pin: string): boolean {
+  return PIN_REGEX.test(pin);
+}
+
+export function isAllowedSupabaseUrl(rawUrl: string, isProd: boolean): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.supabase.co')) {
+      return true;
+    }
+    if (!isProd && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 // Optional user-configured keys via Vite env or localStorage (no dead hardcoded fallback URL)
 export class SupabaseSyncService {
   private client: SupabaseClient | null = null;
   private currentRoomChannel: RealtimeChannel | null = null;
+  private currentUserId: string | null = null;
 
   constructor() {
     this.initClient();
@@ -30,31 +62,45 @@ export class SupabaseSyncService {
   }
 
   private initClient(): void {
-    const metaEnv = typeof import.meta !== 'undefined' ? (import.meta as unknown as { env?: Record<string, string> }).env : undefined;
-    const envUrl = metaEnv?.VITE_SUPABASE_URL;
-    const envKey = metaEnv?.VITE_SUPABASE_ANON_KEY;
+    const metaEnv =
+      typeof import.meta !== 'undefined'
+        ? (import.meta as unknown as { env?: Record<string, string | boolean | undefined> }).env
+        : undefined;
+    const isProd = Boolean(metaEnv?.PROD);
+    const envUrl = typeof metaEnv?.VITE_SUPABASE_URL === 'string' ? metaEnv.VITE_SUPABASE_URL : '';
+    const envKey =
+      typeof metaEnv?.VITE_SUPABASE_ANON_KEY === 'string' ? metaEnv.VITE_SUPABASE_ANON_KEY : '';
 
-    const url = (
+    const nodeEnvUrl = typeof process !== 'undefined' ? process.env?.VITE_SUPABASE_URL || '' : '';
+    const nodeEnvKey =
+      typeof process !== 'undefined' ? process.env?.VITE_SUPABASE_ANON_KEY || '' : '';
+
+    // In production, never allow untrusted localStorage overrides for Supabase endpoint/keys.
+    const rawUrl = (
       envUrl ||
-      (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL) ||
-      this.getStorageItem('omniquiz_supabase_url') ||
-      ''
+      nodeEnvUrl ||
+      (isProd ? '' : this.getStorageItem('omniquiz_supabase_url') || '')
     ).trim();
 
     const anonKey = (
       envKey ||
-      (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_ANON_KEY) ||
-      this.getStorageItem('omniquiz_supabase_key') ||
-      ''
+      nodeEnvKey ||
+      (isProd ? '' : this.getStorageItem('omniquiz_supabase_key') || '')
     ).trim();
 
-    if (!url || !anonKey) {
+    if (!rawUrl || !anonKey) {
+      this.client = null;
+      return;
+    }
+
+    if (!isAllowedSupabaseUrl(rawUrl, isProd)) {
+      console.warn('[Supabase Init Warning] Blocked untrusted Supabase URL:', rawUrl);
       this.client = null;
       return;
     }
 
     try {
-      this.client = createClient(url, anonKey, {
+      this.client = createClient(rawUrl, anonKey, {
         auth: {
           persistSession: true,
           autoRefreshToken: true,
@@ -65,6 +111,11 @@ export class SupabaseSyncService {
           },
         },
       });
+      if (this.client?.auth?.onAuthStateChange) {
+        this.client.auth.onAuthStateChange((_event, session) => {
+          this.currentUserId = session?.user?.id ?? null;
+        });
+      }
     } catch (err) {
       console.warn('[Supabase Init Warning] Running in offline mode:', err);
       this.client = null;
@@ -82,8 +133,10 @@ export class SupabaseSyncService {
   /**
    * Sync Exam Attempt to Cloud
    */
-  async syncAttemptToCloud(attempt: ExamAttempt): Promise<boolean> {
-    if (!this.client) return false;
+  async syncAttemptToCloud(attempt: ExamAttempt): Promise<CloudSyncResult> {
+    if (!this.client) {
+      return { ok: false, error: 'Supabase client is not initialized (offline mode).' };
+    }
     try {
       const { error } = await this.client.from('exam_attempts').upsert({
         id: attempt.id,
@@ -96,32 +149,45 @@ export class SupabaseSyncService {
         score: attempt.score ?? 0,
         total_score: attempt.totalScore ?? 100,
         accuracy: attempt.accuracy ?? 0,
-        violations_count: attempt.violations.length,
+        violations_count: (attempt.violations ?? []).length,
         time_spent_json: attempt.timeSpentPerQuestion,
       });
 
-      return !error;
+      if (error) {
+        return { ok: false, error: error.message || 'Failed to sync attempt to cloud.' };
+      }
+      return { ok: true };
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       console.warn('[Supabase Sync Attempt Error]:', err);
-      return false;
+      return { ok: false, error: message };
     }
   }
 
   /**
    * Fetch Public Cloud Quizzes
    */
-  async fetchCloudQuizzes(): Promise<Exam[]> {
-    if (!this.client) return [];
+  async fetchCloudQuizzes(limit = 50): Promise<CloudQuizzesResult> {
+    if (!this.client) {
+      return { quizzes: [], error: 'Supabase client is not initialized (offline mode).' };
+    }
+    const safeLimit = Math.min(Math.max(1, Math.floor(limit)), 100);
     try {
       const { data, error } = await this.client
         .from('quizzes')
-        .select('*')
+        .select('id, title, description, subject, duration_minutes, questions, created_at, updated_at')
         .eq('is_published', true)
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(safeLimit);
 
-      if (error || !data) return [];
+      if (error) {
+        return { quizzes: [], error: error.message || 'Failed to fetch cloud quizzes.' };
+      }
+      if (!data) {
+        return { quizzes: [], error: null };
+      }
 
-      return data.map((row: any) => ({
+      const quizzes = data.map((row: any) => ({
         id: String(row.id),
         title: row.title || 'Đề thi trực tuyến',
         description: row.description || '',
@@ -132,9 +198,12 @@ export class SupabaseSyncService {
         updatedAt: row.updated_at || row.created_at,
         questions: Array.isArray(row.questions) ? row.questions : [],
       }));
+
+      return { quizzes, error: null };
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       console.warn('[Supabase Fetch Quizzes Error]:', err);
-      return [];
+      return { quizzes: [], error: message };
     }
   }
 
@@ -149,15 +218,21 @@ export class SupabaseSyncService {
   ): RealtimeChannel | null {
     if (!this.client) return null;
 
+    if (!isValidRoomPin(pin)) {
+      console.warn('[Supabase Realtime] Invalid 6-digit room PIN:', pin);
+      return null;
+    }
+
     if (this.currentRoomChannel) {
       this.currentRoomChannel.unsubscribe();
       this.currentRoomChannel = null;
     }
 
+    const presenceKey = this.currentUserId || participant.id;
     const channel = this.client.channel(`room_${pin}`, {
       config: {
         presence: {
-          key: participant.id,
+          key: presenceKey,
         },
       },
     });
@@ -175,9 +250,34 @@ export class SupabaseSyncService {
         }
         onRoomUpdate({ participants });
       })
-      .on('broadcast', { event: 'host_action' }, (event) => {
-        if (onHostAction) {
-          onHostAction(event.payload.action, event.payload.data);
+      .on('broadcast', { event: 'host_action' }, async (event) => {
+        if (!onHostAction || !this.client) return;
+        const payload = event.payload as
+          | { action?: string; data?: unknown; hostId?: string; senderId?: string }
+          | undefined;
+        if (!payload?.action) return;
+
+        const claimedHostId = payload.hostId ?? payload.senderId;
+        if (!claimedHostId) {
+          console.warn('[Supabase Realtime] Blocked host_action without hostId');
+          return;
+        }
+
+        try {
+          const { data: roomRow, error: roomErr } = await this.client
+            .from('room_sessions')
+            .select('host_id')
+            .eq('pin', pin)
+            .maybeSingle();
+
+          if (roomErr || !roomRow || roomRow.host_id !== claimedHostId) {
+            console.warn('[Supabase Realtime] Blocked unauthorized host_action');
+            return;
+          }
+
+          onHostAction(payload.action, payload.data);
+        } catch (err) {
+          console.warn('[Supabase Realtime] Failed to verify host_id:', err);
         }
       })
       .on('broadcast', { event: 'participant_progress' }, (event) => {
@@ -190,7 +290,7 @@ export class SupabaseSyncService {
       })
       .subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
-          await channel.track(participant);
+          await channel.track({ ...participant, id: presenceKey });
         }
       });
 
@@ -201,12 +301,23 @@ export class SupabaseSyncService {
   /**
    * Host sends global command (e.g. START_EXAM, FINISH_EXAM)
    */
-  async broadcastHostAction(pin: string, action: string, data?: unknown): Promise<void> {
+  async broadcastHostAction(
+    pin: string,
+    action: string,
+    data?: unknown,
+    hostId?: string
+  ): Promise<void> {
     if (!this.currentRoomChannel) return;
     await this.currentRoomChannel.send({
       type: 'broadcast',
       event: 'host_action',
-      payload: { pin, action, data, timestamp: Date.now() },
+      payload: {
+        pin,
+        action,
+        data,
+        hostId: hostId ?? this.currentUserId ?? undefined,
+        timestamp: Date.now(),
+      },
     });
   }
 
@@ -276,6 +387,7 @@ export class SupabaseSyncService {
   }
 
   async signOut() {
+    this.currentUserId = null;
     if (!this.client) return;
     return this.client.auth.signOut();
   }
@@ -283,6 +395,7 @@ export class SupabaseSyncService {
   async getCurrentSession() {
     if (!this.client) return null;
     const { data } = await this.client.auth.getSession();
+    this.currentUserId = data.session?.user?.id ?? null;
     return data.session;
   }
 

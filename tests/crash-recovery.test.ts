@@ -58,7 +58,7 @@ describe('REC-01: Absolute Wall-Clock Crash Recovery & Expiry Suite', () => {
   beforeEach(() => {
     vi.spyOn(localDB, 'saveAttempt').mockResolvedValue('attempt_rec_123');
     vi.spyOn(localDB, 'clearActiveSession').mockResolvedValue();
-    vi.spyOn(supabaseSync, 'syncAttemptToCloud').mockResolvedValue(true);
+    vi.spyOn(supabaseSync, 'syncAttemptToCloud').mockResolvedValue({ ok: true });
 
     fsm = new ExamStateMachine();
   });

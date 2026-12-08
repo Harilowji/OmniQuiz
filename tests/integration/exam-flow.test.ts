@@ -15,7 +15,7 @@ describe('Integration Test: End-to-End Exam Flow & Analytics Pipeline', () => {
   beforeEach(() => {
     vi.spyOn(localDB, 'saveActiveSession').mockResolvedValue(undefined as unknown as string);
     vi.spyOn(localDB, 'saveAttempt').mockResolvedValue('attempt_123');
-    vi.spyOn(supabaseSync, 'syncAttemptToCloud').mockResolvedValue(true);
+    vi.spyOn(supabaseSync, 'syncAttemptToCloud').mockResolvedValue({ ok: true });
     fsm = new ExamStateMachine();
   });
 

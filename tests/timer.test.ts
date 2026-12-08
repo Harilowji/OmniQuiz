@@ -35,7 +35,7 @@ describe('PROC-01: Delta Wall-Clock Timer & Anti-Drift Engine', () => {
     vi.useFakeTimers();
     vi.spyOn(localDB, 'saveActiveSession').mockResolvedValue(undefined as unknown as string);
     vi.spyOn(localDB, 'saveAttempt').mockResolvedValue('attempt_1');
-    vi.spyOn(supabaseSync, 'syncAttemptToCloud').mockResolvedValue(true);
+    vi.spyOn(supabaseSync, 'syncAttemptToCloud').mockResolvedValue({ ok: true });
 
     fsm = new ExamStateMachine();
   });

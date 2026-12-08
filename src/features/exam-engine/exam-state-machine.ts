@@ -14,14 +14,7 @@ export type ExamState =
   | 'PAUSED'
   | 'PAUSED_VIOLATION'
   | 'SUBMITTED'
-  | 'DISQUALIFIED'
-  | 'idle'
-  | 'configuring'
-  | 'running'
-  | 'paused'
-  | 'paused_violation'
-  | 'submitted'
-  | 'disqualified';
+  | 'DISQUALIFIED';
 
 export interface ExamStateCallbacks {
   onStateChange: (state: ExamState) => void;
@@ -51,36 +44,31 @@ export class ExamStateMachine {
   }
 
   public isIdle(): boolean {
-    return this.state === 'IDLE' || this.state === 'idle';
+    return this.state === 'IDLE';
   }
 
   public isConfiguring(): boolean {
-    return this.state === 'CONFIGURING' || this.state === 'configuring';
+    return this.state === 'CONFIGURING';
   }
 
   public isRunning(): boolean {
-    return this.state === 'RUNNING' || this.state === 'running';
+    return this.state === 'RUNNING';
   }
 
   public isPaused(): boolean {
-    return (
-      this.state === 'PAUSED' ||
-      this.state === 'paused' ||
-      this.state === 'PAUSED_VIOLATION' ||
-      this.state === 'paused_violation'
-    );
+    return this.state === 'PAUSED' || this.state === 'PAUSED_VIOLATION';
   }
 
   public isSubmitted(): boolean {
-    return this.state === 'SUBMITTED' || this.state === 'submitted';
+    return this.state === 'SUBMITTED';
   }
 
   public isDisqualified(): boolean {
-    return this.state === 'DISQUALIFIED' || this.state === 'disqualified';
+    return this.state === 'DISQUALIFIED';
   }
 
   public getAttempt(): ExamAttempt | null {
-    return this.currentAttempt ? { ...this.currentAttempt } : null;
+    return this.currentAttempt ? structuredClone(this.currentAttempt) : null;
   }
 
   public getExam(): Exam | null {
@@ -121,15 +109,35 @@ export class ExamStateMachine {
   ): Promise<void> {
     this.stopIntervals();
 
+    if (!Number.isFinite(exam.durationMinutes) || exam.durationMinutes < 0) {
+      throw new Error(
+        `Invalid exam durationMinutes: ${String(exam.durationMinutes)}. Expected a finite number >= 0 (0 for unlimited).`
+      );
+    }
+
     this.currentExam = exam;
     this.callbacks = callbacks;
     this.currentQuestionIndex = 0;
     this.questionStartTime = Date.now();
+    this.targetEndWallTime = 0;
+    this.lastReportedSeconds = -1;
 
-    const durationSeconds = exam.durationMinutes * 60;
+    const isUnlimitedExam = exam.durationMinutes === 0;
+    const durationSeconds = isUnlimitedExam ? 0 : Math.round(exam.durationMinutes * 60);
 
-    if (recoveredAttempt && !recoveredAttempt.isCompleted) {
-      this.currentAttempt = recoveredAttempt;
+    const canRecover =
+      Boolean(recoveredAttempt) &&
+      !recoveredAttempt!.isCompleted &&
+      recoveredAttempt!.examId === exam.id;
+
+    if (canRecover && recoveredAttempt) {
+      this.currentAttempt = structuredClone(recoveredAttempt);
+      const isUnlimitedAttempt = (this.currentAttempt.totalDurationSeconds ?? durationSeconds) <= 0;
+      if (!isUnlimitedAttempt && this.currentAttempt.timeRemainingSeconds <= 0) {
+        this.currentAttempt.timeRemainingSeconds = 0;
+        await this.submit();
+        return;
+      }
     } else {
       this.currentAttempt = {
         id: `attempt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -155,11 +163,21 @@ export class ExamStateMachine {
     this.startAutoSave();
   }
 
+  private hasWallClockExpired(): boolean {
+    if (this.targetEndWallTime > 0 && Date.now() >= this.targetEndWallTime) {
+      this.stopIntervals();
+      void this.submit();
+      return true;
+    }
+    return false;
+  }
+
   /**
    * Select or toggle answer option for a question
    */
   public selectAnswer(questionIndex: number, optionIndex: number): void {
     if (!this.isRunning() || !this.currentAttempt || !this.currentExam) return;
+    if (this.hasWallClockExpired()) return;
 
     const question = this.currentExam.questions[questionIndex];
     if (!question) return;
@@ -194,6 +212,7 @@ export class ExamStateMachine {
     value: boolean
   ): void {
     if (!this.isRunning() || !this.currentAttempt || !this.currentExam) return;
+    if (this.hasWallClockExpired()) return;
     if (!this.currentAttempt.trueFalseAnswers) {
       this.currentAttempt.trueFalseAnswers = {};
     }
@@ -218,6 +237,7 @@ export class ExamStateMachine {
    */
   public setShortAnswer(questionIndex: number, value: string): void {
     if (!this.isRunning() || !this.currentAttempt || !this.currentExam) return;
+    if (this.hasWallClockExpired()) return;
     if (!this.currentAttempt.shortAnswers) {
       this.currentAttempt.shortAnswers = {};
     }
@@ -379,6 +399,7 @@ export class ExamStateMachine {
 
     // Unlimited time mode: count up elapsed seconds, never auto-submit
     if (isUnlimited) {
+      this.targetEndWallTime = 0;
       this.lastReportedSeconds = -1;
       this.timerInterval = setInterval(() => {
         if (!this.currentAttempt) return;
