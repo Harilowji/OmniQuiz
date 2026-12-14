@@ -5,7 +5,7 @@
 
 import type { Exam, ExamAttempt, StudyMode, Question } from '../../shared/types';
 import { localDB } from '../../shared/db/dexie-db';
-import { supabaseSync } from '../../shared/db/supabase';
+import { offlineSyncQueue } from '../../shared/db/offline-queue';
 
 export type ExamState =
   | 'IDLE'
@@ -36,6 +36,7 @@ export class ExamStateMachine {
   private currentQuestionIndex: number = -1;
   private targetEndWallTime: number = 0;
   private lastReportedSeconds: number = -1;
+  private submitPromise: Promise<ExamAttempt | null> | null = null;
 
   constructor() {}
 
@@ -86,6 +87,7 @@ export class ExamStateMachine {
     this.currentQuestionIndex = -1;
     this.targetEndWallTime = 0;
     this.lastReportedSeconds = -1;
+    this.submitPromise = null;
     this.callbacks?.onStateChange(this.state);
   }
 
@@ -121,6 +123,7 @@ export class ExamStateMachine {
     this.questionStartTime = Date.now();
     this.targetEndWallTime = 0;
     this.lastReportedSeconds = -1;
+    this.submitPromise = null;
 
     const isUnlimitedExam = exam.durationMinutes === 0;
     const durationSeconds = isUnlimitedExam ? 0 : Math.round(exam.durationMinutes * 60);
@@ -328,22 +331,48 @@ export class ExamStateMachine {
   }
 
   /**
-   * Disqualify candidate due to excessive violations
+   * Disqualify candidate due to excessive violations.
+   * Idempotent: persists attempt to Dexie (clearing active checkpoint) and queues cloud sync.
    */
   public disqualify(): void {
+    if (this.isSubmitted() || this.isDisqualified()) return;
     this.state = 'DISQUALIFIED';
     this.stopIntervals();
+    this.recordTimeSpent(this.currentQuestionIndex);
     this.calculateFinalGrading();
     this.callbacks?.onStateChange(this.state);
     if (this.currentAttempt) {
+      const snapshot = structuredClone(this.currentAttempt);
+      void Promise.resolve(localDB.saveAttempt(snapshot))
+        .catch((err) => console.warn('[Disqualify Save Warning]:', err))
+        .then(() => offlineSyncQueue.syncAttemptWithOutbox(snapshot))
+        .catch((err) => console.warn('[Disqualify Sync Warning]:', err));
       this.callbacks?.onExamSubmitted(this.currentAttempt);
     }
   }
 
   /**
-   * Submit exam legitimately
+   * Submit exam legitimately.
+   * Single-flight & idempotent: concurrent timer expiry, wall-clock guard, or double-click
+   * coalesce into a single grading, Dexie save, Outbox sync, and onExamSubmitted callback.
    */
   public async submit(): Promise<ExamAttempt | null> {
+    if (this.submitPromise) {
+      return this.submitPromise;
+    }
+    if (!this.currentAttempt || !this.currentExam) return null;
+    if (this.isSubmitted() || this.isDisqualified()) {
+      return this.getAttempt();
+    }
+
+    const work = this.executeSubmit().finally(() => {
+      this.submitPromise = null;
+    });
+    this.submitPromise = work;
+    return work;
+  }
+
+  private async executeSubmit(): Promise<ExamAttempt | null> {
     if (!this.currentAttempt || !this.currentExam) return null;
     this.stopIntervals();
     this.recordTimeSpent(this.currentQuestionIndex);
@@ -351,14 +380,25 @@ export class ExamStateMachine {
     this.state = 'SUBMITTED';
     this.calculateFinalGrading();
 
-    // Persist final attempt to Dexie & Cloud
-    await localDB.saveAttempt(this.currentAttempt);
-    await supabaseSync.syncAttemptToCloud(this.currentAttempt);
+    const finalized = this.currentAttempt;
+
+    // Persist final attempt durably to Dexie (also clears activeSession) & sync via Outbox
+    try {
+      await localDB.saveAttempt(finalized);
+    } catch (err) {
+      console.warn('[Submit LocalDB Save Warning]:', err);
+    }
+
+    try {
+      await offlineSyncQueue.syncAttemptWithOutbox(finalized);
+    } catch (err) {
+      console.warn('[Submit Cloud Outbox Warning]:', err);
+    }
 
     this.callbacks?.onStateChange(this.state);
-    this.callbacks?.onExamSubmitted(this.currentAttempt);
+    this.callbacks?.onExamSubmitted(finalized);
 
-    return this.currentAttempt;
+    return finalized;
   }
 
   /**
@@ -370,8 +410,9 @@ export class ExamStateMachine {
     callbacks?: ExamStateCallbacks
   ): Promise<ExamAttempt> {
     this.stopIntervals();
+    this.submitPromise = null;
     this.currentExam = exam;
-    this.currentAttempt = attempt;
+    this.currentAttempt = structuredClone(attempt);
     if (callbacks) {
       this.callbacks = callbacks;
     }
@@ -380,15 +421,31 @@ export class ExamStateMachine {
     this.state = 'SUBMITTED';
     this.calculateFinalGrading();
 
-    // Persist final attempt to Dexie & Cloud
-    await localDB.saveAttempt(this.currentAttempt);
-    await supabaseSync.syncAttemptToCloud(this.currentAttempt);
-    await localDB.clearActiveSession();
+    const finalized = this.currentAttempt;
+
+    // Persist final attempt to Dexie & Outbox, and ensure active session checkpoint is cleared
+    try {
+      await localDB.saveAttempt(finalized);
+    } catch (err) {
+      console.warn('[Recovery LocalDB Save Warning]:', err);
+    }
+
+    try {
+      await offlineSyncQueue.syncAttemptWithOutbox(finalized);
+    } catch (err) {
+      console.warn('[Recovery Cloud Outbox Warning]:', err);
+    }
+
+    try {
+      await localDB.clearActiveSession();
+    } catch (err) {
+      console.warn('[Recovery Clear ActiveSession Warning]:', err);
+    }
 
     this.callbacks?.onStateChange(this.state);
-    this.callbacks?.onExamSubmitted(this.currentAttempt);
+    this.callbacks?.onExamSubmitted(finalized);
 
-    return this.currentAttempt;
+    return finalized;
   }
 
   private startTimer(): void {

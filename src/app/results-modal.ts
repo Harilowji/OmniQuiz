@@ -1,6 +1,140 @@
 import type { ExamAnalyticsReport } from '../shared/types';
+import type { AttemptSyncStatus } from '../shared/db/offline-queue';
+import { escapeHtml } from '../shared/security/sanitizer';
 
-export function showResultsModal(report: ExamAnalyticsReport): void {
+export interface ResultsModalOptions {
+  syncStatus?: AttemptSyncStatus | null;
+  onRetrySync?: () => void | Promise<void>;
+}
+
+const SYNC_ICONS: Record<string, string> = {
+  syncing:
+    '<svg class="sync-status-icon sync-spin" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>',
+  synced:
+    '<svg class="sync-status-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+  offline_saved:
+    '<svg class="sync-status-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>',
+  error:
+    '<svg class="sync-status-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
+};
+
+function ensureSyncBannerElement(): HTMLElement | null {
+  let banner = document.getElementById('modal-sync-status');
+  if (banner) return banner;
+
+  const modal = document.getElementById('results-modal') || document.getElementById('summary-modal');
+  const content = modal?.querySelector('.modal-content');
+  if (!content) return null;
+
+  banner = document.createElement('div');
+  banner.id = 'modal-sync-status';
+  banner.className = 'sync-status-banner';
+  banner.setAttribute('role', 'status');
+  banner.setAttribute('aria-live', 'polite');
+  banner.setAttribute('aria-atomic', 'true');
+
+  const actions = content.querySelector('.modal-actions');
+  if (actions && actions.parentNode === content) {
+    content.insertBefore(banner, actions);
+  } else {
+    content.appendChild(banner);
+  }
+  return banner;
+}
+
+/**
+ * Render accessible, high-contrast Sync / Offline / Retry status banner in the Results Modal.
+ */
+export function renderSyncStatusBanner(
+  status: AttemptSyncStatus | null,
+  onRetrySync?: () => void | Promise<void>
+): void {
+  const banner = ensureSyncBannerElement();
+  if (!banner) return;
+
+  if (!status || status.state === 'idle') {
+    banner.style.display = 'none';
+    banner.removeAttribute('data-sync-state');
+    banner.setAttribute('aria-busy', 'false');
+    banner.innerHTML = '';
+    return;
+  }
+
+  const { state, pendingCount, lastError } = status;
+  banner.style.display = 'flex';
+  banner.dataset.syncState = state;
+  banner.className = `sync-status-banner sync-state-${state}`;
+  banner.setAttribute('aria-busy', state === 'syncing' ? 'true' : 'false');
+
+  let title = '';
+  let detail = '';
+  let showRetry = false;
+
+  if (state === 'syncing') {
+    title = 'Đang đồng bộ kết quả lên máy chủ...';
+    detail = 'Dữ liệu đã được lưu cục bộ an toàn trong lúc gửi.';
+  } else if (state === 'synced') {
+    title = 'Đã đồng bộ an toàn lên đám mây';
+    detail =
+      pendingCount > 0
+        ? `Còn ${pendingCount} mục khác trong hàng đợi chờ gửi.`
+        : 'Kết quả của bạn đã được lưu trữ đầy đủ.';
+  } else if (state === 'offline_saved') {
+    title = 'Đã lưu an toàn trên máy — chờ mạng';
+    detail =
+      pendingCount > 1
+        ? `Có ${pendingCount} bài thi đang chờ kết nối để tự động đồng bộ.`
+        : 'Hệ thống sẽ tự động đồng bộ ngay khi có mạng trở lại.';
+    showRetry = true;
+  } else {
+    title = 'Đồng bộ lỗi';
+    detail = lastError
+      ? `Bài làm vẫn an toàn trên máy (${escapeHtml(lastError)}).`
+      : 'Bài làm vẫn được lưu an toàn trên máy. Vui lòng thử đồng bộ lại.';
+    showRetry = true;
+  }
+
+  const iconSvg = SYNC_ICONS[state] ?? SYNC_ICONS.offline_saved;
+
+  banner.innerHTML = `
+    <div class="sync-status-body">
+      <span class="sync-status-icon-wrap">${iconSvg}</span>
+      <div class="sync-status-copy">
+        <div class="sync-status-title">${title}</div>
+        <div class="sync-status-detail">${detail}</div>
+      </div>
+    </div>
+    ${
+      showRetry
+        ? `<button type="button" id="btn-retry-cloud-sync" class="btn-sync-retry" aria-label="Thử đồng bộ lại kết quả lên máy chủ">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            <span>Thử đồng bộ lại</span>
+          </button>`
+        : ''
+    }
+  `;
+
+  if (showRetry && onRetrySync) {
+    const retryBtn = banner.querySelector<HTMLButtonElement>('#btn-retry-cloud-sync');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => {
+        retryBtn.disabled = true;
+        retryBtn.setAttribute('aria-busy', 'true');
+        void Promise.resolve(onRetrySync()).finally(() => {
+          if (retryBtn.isConnected) {
+            retryBtn.disabled = false;
+            retryBtn.setAttribute('aria-busy', 'false');
+          }
+        });
+      });
+    }
+  }
+}
+
+export function showResultsModal(
+  report: ExamAnalyticsReport,
+  options?: ResultsModalOptions
+): void {
   const modal = document.getElementById('results-modal') || document.getElementById('summary-modal');
   if (!modal) return;
 
@@ -60,6 +194,10 @@ export function showResultsModal(report: ExamAnalyticsReport): void {
     violationsEl.textContent = `${report.violations.length}`;
     const boxViolations = document.getElementById('modal-box-violations');
     if (boxViolations) boxViolations.style.display = report.violations.length > 0 ? 'block' : 'none';
+  }
+
+  if (options?.syncStatus !== undefined) {
+    renderSyncStatusBanner(options.syncStatus, options.onRetrySync);
   }
 
   const radarCanvas = document.getElementById('radar-canvas') as HTMLCanvasElement | null;

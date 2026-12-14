@@ -19,7 +19,7 @@ import { themeManager } from '../features/theme/theme-manager';
 import { bindAuthModalEvents } from './auth-modal';
 import { bindAzotaProEntrypoints } from './azota-entrypoints';
 import { showProctoringBanner, showProctoringModal } from './proctoring-ui';
-import { showResultsModal as renderResultsModal } from './results-modal';
+import { showResultsModal as renderResultsModal, renderSyncStatusBanner } from './results-modal';
 import { showRoomShareModal as renderRoomShareModal } from './room-share-modal';
 import { shuffleExam } from '../features/exam-engine/exam-shuffle';
 import { errorTracker } from '../shared/telemetry/error-tracker';
@@ -36,6 +36,8 @@ export class OmniQuizApp {
   private setupSelectedDuration: number = 60;
   private lastSubmittedAttempt: ExamAttempt | null = null;
   private isReviewMode: boolean = false;
+  private isSubmittingExam: boolean = false;
+  private unsubscribeSyncStatus: (() => void) | null = null;
   private selectedBoss: BossConfig | null = null;
   private bossRaidMod: typeof import('../features/arena/boss-raid-engine').bossRaidEngine | null = null;
   private questionStudioMod: typeof import('../features/editor/question-studio').questionStudio | null = null;
@@ -341,6 +343,11 @@ export class OmniQuizApp {
   public setIdleState(): void {
     examStateMachine.reset();
     proctoringService.stopProctoring();
+    if (this.unsubscribeSyncStatus) {
+      this.unsubscribeSyncStatus();
+      this.unsubscribeSyncStatus = null;
+    }
+    this.isSubmittingExam = false;
     this.currentExam = null;
     this.pendingExam = null;
     this.lastSubmittedAttempt = null;
@@ -997,7 +1004,29 @@ export class OmniQuizApp {
   }
 
   private showResultsModal(report: ExamAnalyticsReport): void {
-    renderResultsModal(report);
+    const attemptId = report.attemptId;
+    const onRetrySync = async (): Promise<void> => {
+      const updated = await offlineSyncQueue.retryAttempt(attemptId);
+      if (updated) {
+        renderSyncStatusBanner(updated, onRetrySync);
+      }
+    };
+
+    if (this.unsubscribeSyncStatus) {
+      this.unsubscribeSyncStatus();
+      this.unsubscribeSyncStatus = null;
+    }
+    this.unsubscribeSyncStatus = offlineSyncQueue.subscribeStatus((status) => {
+      if (status.attemptId === attemptId) {
+        renderSyncStatusBanner(status, onRetrySync);
+      }
+    });
+
+    const currentSyncStatus = offlineSyncQueue.getAttemptStatus(attemptId);
+    renderResultsModal(report, {
+      syncStatus: currentSyncStatus,
+      onRetrySync,
+    });
   }
 
   /**
@@ -1185,36 +1214,32 @@ export class OmniQuizApp {
       const confirmModal = document.getElementById('submit-confirm-modal');
       if (confirmModal) confirmModal.style.display = 'none';
 
-      let attempt = await examStateMachine.submit();
-      if (!attempt) {
-        const existing = examStateMachine.getAttempt();
-        if (existing && this.currentExam) {
-          attempt = existing;
-          attempt.isCompleted = true;
-          attempt.submittedAt = Date.now();
-          await localDB.saveAttempt(attempt);
-          this.handleExamSubmitted(attempt);
-        } else if (this.currentExam) {
-          const newAttempt: ExamAttempt = {
-            id: `attempt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-            examId: this.currentExam.id,
-            examTitle: this.currentExam.title,
-            mode: this.currentMode,
-            startedAt: Date.now() - 60000,
-            submittedAt: Date.now(),
-            timeRemainingSeconds: 0,
-            totalDurationSeconds: (this.currentExam.durationMinutes || 60) * 60,
-            answers: {},
-            flaggedQuestions: [],
-            eliminatedOptions: {},
-            timeSpentPerQuestion: {},
-            score: 0,
-            accuracy: 0,
-            isCompleted: true,
-            violations: [],
-          };
-          this.handleExamSubmitted(newAttempt);
+      if (this.isSubmittingExam) return;
+      this.isSubmittingExam = true;
+
+      try {
+        const attempt = await examStateMachine.submit();
+        if (!attempt) {
+          // If already submitted earlier, re-open results safely instead of fabricating an empty attempt
+          if (this.lastSubmittedAttempt && this.currentExam) {
+            const { analyticsService } = await import('../features/analytics/analytics-service');
+            const report = analyticsService.generateReport(this.currentExam, this.lastSubmittedAttempt);
+            this.showResultsModal(report);
+            return;
+          }
+          const existing = examStateMachine.getAttempt();
+          if (existing && this.currentExam) {
+            existing.isCompleted = true;
+            existing.submittedAt = existing.submittedAt ?? Date.now();
+            await localDB.saveAttempt(existing);
+            await offlineSyncQueue.syncAttemptWithOutbox(existing);
+            await this.handleExamSubmitted(existing);
+          } else {
+            themeManager.showToast('⚠️ Không tìm thấy bài thi đang diễn ra để nộp.');
+          }
         }
+      } finally {
+        this.isSubmittingExam = false;
       }
     };
 

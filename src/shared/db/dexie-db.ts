@@ -23,12 +23,17 @@ export interface SystemLogRecord {
   timestamp: number;
 }
 
+export type SyncItemStatus = 'pending' | 'syncing' | 'failed';
+
 export interface PendingSyncItem {
   id: string;
-  type: 'submission' | 'profile' | 'exam';
+  type: 'attempt' | 'submission' | 'profile' | 'exam';
   payload: any;
   createdAt: number;
+  updatedAt?: number;
   retries: number;
+  status?: SyncItemStatus;
+  lastError?: string;
 }
 
 export class OmniQuizDatabase extends Dexie {
@@ -61,19 +66,51 @@ export class OmniQuizDatabase extends Dexie {
   }
 
   /**
-   * Enqueue an operation when offline or network fails
+   * Enqueue an operation when offline or network fails.
+   * Uses idempotencyKey (or attempt.id for 'attempt' items) as primary key to prevent duplicates.
    */
-  async enqueuePendingSync(type: 'submission' | 'profile' | 'exam', payload: any): Promise<string> {
-    const id = `sync_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  async enqueuePendingSync(
+    type: 'attempt' | 'submission' | 'profile' | 'exam',
+    payload: any,
+    idempotencyKey?: string
+  ): Promise<string> {
+    const derivedKey =
+      idempotencyKey ||
+      (type === 'attempt' && payload && typeof payload.id === 'string' && payload.id.trim()
+        ? payload.id.trim()
+        : `sync_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`);
+
+    const existing = await this.pendingSyncQueue.get(derivedKey).catch(() => undefined);
+    const now = Date.now();
     const record: PendingSyncItem = {
-      id,
+      id: derivedKey,
       type,
       payload,
-      createdAt: Date.now(),
-      retries: 0,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      retries: existing?.retries ?? 0,
+      status: existing?.status ?? 'pending',
+      lastError: existing?.lastError,
     };
     await this.pendingSyncQueue.put(record);
-    return id;
+    return derivedKey;
+  }
+
+  /**
+   * Persist updated retry/status metadata for a queued item
+   */
+  async updatePendingSyncItem(item: PendingSyncItem): Promise<void> {
+    await this.pendingSyncQueue.put({
+      ...item,
+      updatedAt: Date.now(),
+    });
+  }
+
+  /**
+   * Lookup a single pending sync item by idempotency key
+   */
+  async getPendingSyncById(id: string): Promise<PendingSyncItem | undefined> {
+    return this.pendingSyncQueue.get(id);
   }
 
   /**

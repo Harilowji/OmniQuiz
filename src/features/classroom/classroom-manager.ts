@@ -32,6 +32,43 @@ export class ClassroomManager {
   private studentsMap = new Map<string, ClassroomStudentState>();
   private onStateChangeCallback: ((students: ClassroomStudentState[]) => void) | null = null;
   private studentHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private hydrateDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeExamId: string | null = null;
+
+  private teardownChannel(): void {
+    if (!this.currentChannel) return;
+    const ch = this.currentChannel;
+    this.currentChannel = null;
+    try {
+      void ch.unsubscribe();
+    } catch {
+      // Best-effort
+    }
+    try {
+      const client = supabaseSync.getClient();
+      if (
+        client &&
+        typeof (client as unknown as { removeChannel?: (channel: RealtimeChannel) => unknown })
+          .removeChannel === 'function'
+      ) {
+        void client.removeChannel(ch);
+      }
+    } catch {
+      // Best-effort
+    }
+  }
+
+  private scheduleHydrate(roomCode: string): void {
+    if (this.hydrateDebounceTimer) {
+      clearTimeout(this.hydrateDebounceTimer);
+    }
+    this.hydrateDebounceTimer = setTimeout(() => {
+      this.hydrateDebounceTimer = null;
+      if (this.currentRoomCode === roomCode) {
+        void this.hydrateFromDatabase(roomCode);
+      }
+    }, 300);
+  }
 
   /**
    * Generates a 6-digit PIN room code
@@ -63,6 +100,7 @@ export class ClassroomManager {
         .maybeSingle();
 
       if (!exam?.id) return;
+      this.activeExamId = String(exam.id);
 
       const { data: sessions } = await client
         .from('exam_sessions')
@@ -112,9 +150,7 @@ export class ClassroomManager {
 
     void this.hydrateFromDatabase(roomCode);
 
-    if (this.currentChannel) {
-      this.currentChannel.unsubscribe();
-    }
+    this.teardownChannel();
 
     const channel = client.channel(`exam_room:${roomCode}`, {
       config: {
@@ -122,6 +158,8 @@ export class ClassroomManager {
         presence: { key: 'teacher_host' },
       },
     });
+
+    const examFilter = this.activeExamId ? `exam_id=eq.${this.activeExamId}` : undefined;
 
     channel
       .on('broadcast', { event: 'student_progress' }, (payload) => {
@@ -134,16 +172,28 @@ export class ClassroomManager {
       })
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'exam_sessions' },
-        () => {
-          void this.hydrateFromDatabase(roomCode);
+        examFilter
+          ? { event: '*', schema: 'public', table: 'exam_sessions', filter: examFilter }
+          : { event: '*', schema: 'public', table: 'exam_sessions' },
+        (change: { new?: Record<string, unknown>; old?: Record<string, unknown> }) => {
+          const changedExamId = (change?.new?.exam_id ?? change?.old?.exam_id) as string | undefined;
+          if (this.activeExamId && changedExamId && changedExamId !== this.activeExamId) {
+            return;
+          }
+          this.scheduleHydrate(roomCode);
         }
       )
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'proctor_logs' },
-        () => {
-          void this.hydrateFromDatabase(roomCode);
+        examFilter
+          ? { event: 'INSERT', schema: 'public', table: 'proctor_logs', filter: examFilter }
+          : { event: 'INSERT', schema: 'public', table: 'proctor_logs' },
+        (change: { new?: Record<string, unknown> }) => {
+          const changedExamId = change?.new?.exam_id as string | undefined;
+          if (this.activeExamId && changedExamId && changedExamId !== this.activeExamId) {
+            return;
+          }
+          this.scheduleHydrate(roomCode);
         }
       )
       .subscribe((status) => {
@@ -158,7 +208,11 @@ export class ClassroomManager {
    */
   public async forceSubmitStudent(studentId: string, sessionId?: string): Promise<boolean> {
     if (sessionId) {
-      await supabaseSync.forceSubmitSession(sessionId);
+      const rpcRes = await supabaseSync.forceSubmitSession(sessionId);
+      if (!rpcRes.success) {
+        console.warn('[ClassroomManager] forceSubmitSession failed:', rpcRes.error);
+        return false;
+      }
     }
     if (this.currentChannel) {
       await this.currentChannel.send({
@@ -166,6 +220,8 @@ export class ClassroomManager {
         event: 'force_submit',
         payload: { studentId, sessionId },
       });
+    } else if (!sessionId) {
+      return false;
     }
     const existing = this.studentsMap.get(studentId);
     if (existing) {
@@ -188,9 +244,7 @@ export class ClassroomManager {
     const client = supabaseSync.getClient();
     if (!client) return;
 
-    if (this.currentChannel) {
-      this.currentChannel.unsubscribe();
-    }
+    this.teardownChannel();
 
     const channel = client.channel(`exam_room:${roomCode}`, {
       config: {
@@ -243,11 +297,13 @@ export class ClassroomManager {
       clearInterval(this.studentHeartbeatTimer);
       this.studentHeartbeatTimer = null;
     }
-    if (this.currentChannel) {
-      this.currentChannel.unsubscribe();
-      this.currentChannel = null;
+    if (this.hydrateDebounceTimer) {
+      clearTimeout(this.hydrateDebounceTimer);
+      this.hydrateDebounceTimer = null;
     }
+    this.teardownChannel();
     this.currentRoomCode = null;
+    this.activeExamId = null;
   }
 
   private notifyUpdate(): void {
@@ -311,13 +367,20 @@ export class ClassroomManager {
 
     modal.style.display = 'flex';
 
-    modal.querySelector('#btn-close-proctor-modal')?.addEventListener('click', () => {
-      if (modal) modal.style.display = 'none';
-    });
+    const btnClose = modal.querySelector<HTMLButtonElement>('#btn-close-proctor-modal');
+    if (btnClose) {
+      btnClose.onclick = () => {
+        if (modal) modal.style.display = 'none';
+        this.leaveRoom();
+      };
+    }
 
-    modal.querySelector('#btn-export-proctor-csv')?.addEventListener('click', () => {
-      this.exportResultsToCsv(roomCode);
-    });
+    const btnExport = modal.querySelector<HTMLButtonElement>('#btn-export-proctor-csv');
+    if (btnExport) {
+      btnExport.onclick = () => {
+        this.exportResultsToCsv(roomCode);
+      };
+    }
 
     this.openHostDashboard(roomCode);
   }

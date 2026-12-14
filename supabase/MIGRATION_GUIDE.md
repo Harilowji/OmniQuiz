@@ -2,8 +2,9 @@
 
 ## 1. Chạy Database Migration trên Supabase Dashboard
 1. Mở **Supabase Dashboard** → chọn Project của bạn → vào mục **SQL Editor**.
-2. Nhấn **New query**, dán toàn bộ nội dung file [`supabase/schema.sql`](./schema.sql) và nhấn **Run**.
-   - Script được thiết kế **idempotent** (chạy lại nhiều lần an toàn, tự bổ sung cột, trigger khóa `profiles`, khóa `submissions`, bảng `exam_sessions`, `proctor_logs`, `classes`, `class_students`, `homeworks`, `homework_submissions`, `question_bank` và 5 RPC `SECURITY DEFINER`).
+2. **Nếu cài mới hoàn toàn:** Nhấn **New query**, dán toàn bộ nội dung file [`supabase/schema.sql`](./schema.sql) và nhấn **Run**.
+3. **Nếu nâng cấp từ DB live đã có sẵn:** Dán và chạy file [`supabase/migrations/20261214_server_scoring_and_rooms.sql`](./migrations/20261214_server_scoring_and_rooms.sql) (100% idempotent — bổ sung bảng `exam_attempts` + RLS khóa tự sửa điểm, RPC `submit_attempt`, bảng `room_sessions` + RLS xác thực Host, unique index cho `submissions(session_id)`, và giữ nguyên 100% tương thích với `submission_reviews`).
+   - Lưu ý: Khi chưa kịp chạy SQL migration này, bản web live tự động fallback an toàn (không làm lỗi người dùng đang làm bài).
 
 ## 2. Kiểm Tra Storage Bucket (`homework-files`)
 1. Vào mục **Storage** trên Supabase Dashboard.

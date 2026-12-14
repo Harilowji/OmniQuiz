@@ -480,6 +480,185 @@
     margin-top: 26px;
 }
 
+/* ANALYTICS CHARTS GRID & RESPONSIVE SYNC/RETRY BANNER (UI/UX PRO MAX) */
+.analytics-charts-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin: 16px 0;
+}
+.analytics-charts-grid .chart-card {
+    background: color-mix(in srgb, var(--text-color) 4%, transparent);
+    border: 1px solid var(--option-border);
+    border-radius: 14px;
+    padding: 12px;
+    text-align: center;
+    min-width: 0;
+    overflow: hidden;
+}
+.sync-status-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 16px 0 4px 0;
+    padding: 12px 14px;
+    border-radius: 14px;
+    border: 1.5px solid var(--option-border);
+    background: var(--option-bg);
+    color: var(--heading-color);
+    text-align: left;
+    min-width: 0;
+}
+.sync-status-body {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+.sync-status-icon-wrap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+}
+.sync-status-copy {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+.sync-status-title {
+    font-size: 0.92rem;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--heading-color);
+    overflow-wrap: anywhere;
+}
+.sync-status-detail {
+    font-size: 0.82rem;
+    line-height: 1.4;
+    margin-top: 2px;
+    color: var(--text-color);
+    opacity: 0.92;
+    overflow-wrap: anywhere;
+}
+.sync-state-syncing {
+    border-color: color-mix(in srgb, #0284c7 48%, transparent);
+    background: color-mix(in srgb, #0284c7 11%, var(--card-bg));
+}
+.sync-state-syncing .sync-status-icon-wrap {
+    background: color-mix(in srgb, #0284c7 18%, transparent);
+    color: #0284c7;
+}
+.sync-state-synced {
+    border-color: color-mix(in srgb, #16a34a 48%, transparent);
+    background: color-mix(in srgb, #16a34a 11%, var(--card-bg));
+}
+.sync-state-synced .sync-status-icon-wrap {
+    background: color-mix(in srgb, #16a34a 18%, transparent);
+    color: #16a34a;
+}
+.sync-state-offline_saved {
+    border-color: color-mix(in srgb, #d97706 55%, transparent);
+    background: color-mix(in srgb, #d97706 12%, var(--card-bg));
+}
+.sync-state-offline_saved .sync-status-icon-wrap {
+    background: color-mix(in srgb, #d97706 20%, transparent);
+    color: #b45309;
+}
+.sync-state-error {
+    border-color: color-mix(in srgb, #dc2626 55%, transparent);
+    background: color-mix(in srgb, #dc2626 12%, var(--card-bg));
+}
+.sync-state-error .sync-status-icon-wrap {
+    background: color-mix(in srgb, #dc2626 20%, transparent);
+    color: #dc2626;
+}
+.btn-sync-retry {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex-shrink: 0;
+    min-height: 44px;
+    padding: 10px 16px;
+    border-radius: 12px;
+    border: none;
+    background: #1d4ed8;
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 0.88rem;
+    font-weight: 700;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background-color 0.16s ease, transform 0.14s ease;
+    white-space: nowrap;
+}
+.btn-sync-retry:hover:not(:disabled) {
+    background: #1e40af;
+    transform: translateY(-1px);
+}
+.btn-sync-retry:focus-visible {
+    outline: 2.5px solid var(--primary-color);
+    outline-offset: 2px;
+}
+.btn-sync-retry:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+.sync-state-error .btn-sync-retry {
+    background: #b91c1c;
+}
+.sync-state-error .btn-sync-retry:hover:not(:disabled) {
+    background: #991b1b;
+}
+@keyframes syncSpin {
+    to { transform: rotate(360deg); }
+}
+.sync-spin {
+    animation: syncSpin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .sync-spin {
+        animation: none;
+    }
+}
+@media (max-width: 640px) {
+    .modal-overlay {
+        padding: 12px;
+    }
+    .modal-content {
+        box-sizing: border-box;
+        max-width: calc(100vw - 24px);
+    }
+    .analytics-charts-grid {
+        grid-template-columns: 1fr;
+        gap: 12px;
+    }
+    .sync-status-banner {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        padding: 12px;
+    }
+    .btn-sync-retry {
+        width: 100%;
+    }
+    .modal-actions {
+        gap: 8px;
+    }
+    .modal-actions .btn-action {
+        min-height: 44px;
+        flex: 1 1 100%;
+        justify-content: center;
+    }
+}
+
 /* DUAL-ZONE CBT STUDIO CARD - SAMEKO DESKTOP INGESTION */
 .upload-studio-card {
     background: var(--card-bg);

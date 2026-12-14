@@ -11,11 +11,44 @@ const PIN_REGEX = /^\d{6}$/;
 export interface CloudSyncResult {
   ok: boolean;
   error?: string;
+  source?: 'rpc' | 'legacy_fallback';
+  serverScore?: number;
+  serverAccuracy?: number;
+  serverViolationsCount?: number;
+  scoredByServer?: boolean;
+}
+
+export function isRpcMissingError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  if (error.code === 'PGRST202' || error.code === '42883') return true;
+  const msg = typeof error.message === 'string' ? error.message : '';
+  return /could not find the function|function .* does not exist/i.test(msg);
 }
 
 export interface CloudQuizzesResult {
   quizzes: Exam[];
   error: string | null;
+}
+
+export type RoomUpdatePayload = Partial<RoomSession> & {
+  isPresenceSnapshot?: boolean;
+};
+
+export interface RealtimeRoomOptions {
+  onStatusChange?: (status: string) => void;
+}
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isSafeParticipantPayload(payload: unknown): payload is RoomParticipant {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  const candidate = payload as Record<string, unknown>;
+  if (typeof candidate.id !== 'string') return false;
+  const trimmedId = candidate.id.trim();
+  if (!trimmedId || trimmedId.length > 128 || FORBIDDEN_KEYS.has(trimmedId)) return false;
+  return true;
 }
 
 export function isValidRoomPin(pin: string): boolean {
@@ -42,6 +75,9 @@ export class SupabaseSyncService {
   private client: SupabaseClient | null = null;
   private currentRoomChannel: RealtimeChannel | null = null;
   private currentUserId: string | null = null;
+  private hasLoggedSubmitAttemptFallback = false;
+  private roomReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private roomReconnectAttempts = 0;
 
   constructor() {
     this.initClient();
@@ -130,26 +166,98 @@ export class SupabaseSyncService {
     return this.client !== null;
   }
 
+  public getCurrentUserId(): string | null {
+    return this.currentUserId;
+  }
+
   /**
-   * Sync Exam Attempt to Cloud
+   * Sync Exam Attempt to Cloud.
+   * Prefers authoritative server-side `submit_attempt` RPC (never trusting client score/accuracy).
+   * Falls back safely to legacy `exam_attempts.upsert` ONLY when RPC is not yet deployed
+   * (`PGRST202` / `42883`), logging a one-time warning so live deployments never break.
    */
   async syncAttemptToCloud(attempt: ExamAttempt): Promise<CloudSyncResult> {
     if (!this.client) {
       return { ok: false, error: 'Supabase client is not initialized (offline mode).' };
     }
+
+    const startedAtIso = new Date(attempt.startedAt).toISOString();
+    const submittedAtIso = attempt.submittedAt ? new Date(attempt.submittedAt).toISOString() : null;
+    const violations = Array.isArray(attempt.violations) ? attempt.violations : [];
+
+    // 1. Prefer server-side scoring RPC `submit_attempt` when available on the client
+    if (typeof this.client.rpc === 'function') {
+      try {
+        const { data, error } = await this.client.rpc('submit_attempt', {
+          p_attempt_id: attempt.id,
+          p_exam_id: attempt.examId,
+          p_exam_title: attempt.examTitle,
+          p_mode: attempt.mode,
+          p_started_at: startedAtIso,
+          p_submitted_at: submittedAtIso ?? new Date().toISOString(),
+          p_answers: attempt.answers ?? {},
+          p_true_false_answers: attempt.trueFalseAnswers ?? {},
+          p_short_answers: attempt.shortAnswers ?? {},
+          p_violations: violations,
+          p_time_spent_json: attempt.timeSpentPerQuestion ?? {},
+        });
+
+        if (!error) {
+          const payload = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+          return {
+            ok: true,
+            source: 'rpc',
+            serverScore: typeof payload.score === 'number' ? payload.score : undefined,
+            serverAccuracy: typeof payload.accuracy === 'number' ? payload.accuracy : undefined,
+            serverViolationsCount:
+              typeof payload.violations_count === 'number' ? payload.violations_count : undefined,
+            scoredByServer:
+              typeof payload.scored_by_server === 'boolean' ? payload.scored_by_server : undefined,
+          };
+        }
+
+        if (!isRpcMissingError(error)) {
+          return {
+            ok: false,
+            error: error.message || 'Failed to sync attempt via submit_attempt RPC.',
+          };
+        }
+
+        if (!this.hasLoggedSubmitAttemptFallback) {
+          this.hasLoggedSubmitAttemptFallback = true;
+          console.warn(
+            '[Supabase Sync] RPC submit_attempt is not deployed on this database yet; falling back safely to legacy exam_attempts upsert. Run supabase/migrations/20261214_server_scoring_and_rooms.sql to enable server-side scoring.'
+          );
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!isRpcMissingError({ message })) {
+          console.warn('[Supabase Sync Attempt RPC Error]:', err);
+          return { ok: false, error: message };
+        }
+        if (!this.hasLoggedSubmitAttemptFallback) {
+          this.hasLoggedSubmitAttemptFallback = true;
+          console.warn(
+            '[Supabase Sync] RPC submit_attempt unavailable; falling back safely to legacy exam_attempts upsert.'
+          );
+        }
+      }
+    }
+
+    // 2. Graceful legacy fallback for unmigrated production DBs
     try {
       const { error } = await this.client.from('exam_attempts').upsert({
         id: attempt.id,
         exam_id: attempt.examId,
         exam_title: attempt.examTitle,
         mode: attempt.mode,
-        started_at: new Date(attempt.startedAt).toISOString(),
-        submitted_at: attempt.submittedAt ? new Date(attempt.submittedAt).toISOString() : null,
+        started_at: startedAtIso,
+        submitted_at: submittedAtIso,
         answers: attempt.answers,
         score: attempt.score ?? 0,
         total_score: attempt.totalScore ?? 100,
         accuracy: attempt.accuracy ?? 0,
-        violations_count: (attempt.violations ?? []).length,
+        violations_count: violations.length,
         time_spent_json: attempt.timeSpentPerQuestion,
       });
 
@@ -207,14 +315,87 @@ export class SupabaseSyncService {
     }
   }
 
+  private clearRoomReconnectTimer(): void {
+    if (this.roomReconnectTimer) {
+      clearTimeout(this.roomReconnectTimer);
+      this.roomReconnectTimer = null;
+    }
+  }
+
+  private teardownRoomChannel(channel: RealtimeChannel | null): void {
+    if (!channel) return;
+    try {
+      if (typeof (channel as unknown as { untrack?: () => unknown }).untrack === 'function') {
+        void (channel as unknown as { untrack: () => Promise<unknown> }).untrack();
+      }
+    } catch {
+      // Best-effort presence untrack
+    }
+    try {
+      void channel.unsubscribe();
+    } catch {
+      // Best-effort unsubscribe
+    }
+    try {
+      if (
+        this.client &&
+        typeof (this.client as unknown as { removeChannel?: (ch: RealtimeChannel) => unknown })
+          .removeChannel === 'function'
+      ) {
+        void this.client.removeChannel(channel);
+      }
+    } catch {
+      // Best-effort channel removal from Supabase client registry
+    }
+  }
+
+  /**
+   * Persist room host authority in `room_sessions` (best-effort; graceful if offline/unmigrated)
+   */
+  async registerRoomSession(session: {
+    pin: string;
+    hostId: string;
+    hostName: string;
+    examId: string;
+    examTitle: string;
+    status?: 'waiting' | 'in_progress' | 'finished';
+  }): Promise<CloudSyncResult> {
+    if (!this.client) {
+      return { ok: false, error: 'Supabase client is not initialized (offline mode).' };
+    }
+    if (!isValidRoomPin(session.pin)) {
+      return { ok: false, error: 'Invalid 6-digit room PIN.' };
+    }
+    try {
+      const authoritativeHostId = this.currentUserId || session.hostId;
+      const { error } = await this.client.from('room_sessions').upsert({
+        pin: session.pin,
+        host_id: authoritativeHostId,
+        host_user_id: this.currentUserId,
+        host_name: session.hostName,
+        exam_id: session.examId,
+        exam_title: session.examTitle,
+        status: session.status ?? 'waiting',
+        updated_at: new Date().toISOString(),
+      });
+      if (error) {
+        return { ok: false, error: error.message || 'Failed to register room session.' };
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   /**
    * Join or Create Realtime 6-digit PIN Room
    */
   joinRealtimeRoom(
     pin: string,
     participant: RoomParticipant,
-    onRoomUpdate: (session: Partial<RoomSession>) => void,
-    onHostAction?: (action: string, payload?: unknown) => void
+    onRoomUpdate: (session: RoomUpdatePayload) => void,
+    onHostAction?: (action: string, payload?: unknown) => void,
+    options?: RealtimeRoomOptions
   ): RealtimeChannel | null {
     if (!this.client) return null;
 
@@ -223,8 +404,11 @@ export class SupabaseSyncService {
       return null;
     }
 
+    this.clearRoomReconnectTimer();
+    this.roomReconnectAttempts = 0;
+
     if (this.currentRoomChannel) {
-      this.currentRoomChannel.unsubscribe();
+      this.teardownRoomChannel(this.currentRoomChannel);
       this.currentRoomChannel = null;
     }
 
@@ -237,20 +421,25 @@ export class SupabaseSyncService {
       },
     });
 
-    // Handle Presence state sync
+    // Handle Presence state sync (full authoritative snapshot)
     channel
       .on('presence', { event: 'sync' }, () => {
+        if (this.currentRoomChannel !== channel) return;
         const state = channel.presenceState();
         const participants: Record<string, RoomParticipant> = {};
         for (const [key, presences] of Object.entries(state)) {
+          if (FORBIDDEN_KEYS.has(key) || !Array.isArray(presences) || presences.length === 0) {
+            continue;
+          }
           const latest = presences[presences.length - 1] as unknown as RoomParticipant;
-          if (latest) {
-            participants[key] = latest;
+          if (latest && typeof latest === 'object') {
+            participants[key] = { ...latest, id: latest.id || key };
           }
         }
-        onRoomUpdate({ participants });
+        onRoomUpdate({ participants, isPresenceSnapshot: true });
       })
       .on('broadcast', { event: 'host_action' }, async (event) => {
+        if (this.currentRoomChannel !== channel) return;
         if (!onHostAction || !this.client) return;
         const payload = event.payload as
           | { action?: string; data?: unknown; hostId?: string; senderId?: string }
@@ -281,16 +470,37 @@ export class SupabaseSyncService {
         }
       })
       .on('broadcast', { event: 'participant_progress' }, (event) => {
-        const p = event.payload as RoomParticipant;
+        if (this.currentRoomChannel !== channel) return;
+        if (!isSafeParticipantPayload(event?.payload)) {
+          return;
+        }
+        const p = event.payload;
         onRoomUpdate({
+          isPresenceSnapshot: false,
           participants: {
             [p.id]: p,
           },
         });
       })
       .subscribe(async (status) => {
+        options?.onStatusChange?.(status);
+        if (this.currentRoomChannel !== channel) return;
+
         if (status === 'SUBSCRIBED') {
+          this.roomReconnectAttempts = 0;
+          this.clearRoomReconnectTimer();
           await channel.track({ ...participant, id: presenceKey });
+        } else if (
+          (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') &&
+          this.roomReconnectAttempts < 5
+        ) {
+          this.roomReconnectAttempts += 1;
+          const delayMs = Math.min(1000 * 2 ** (this.roomReconnectAttempts - 1), 16000);
+          this.clearRoomReconnectTimer();
+          this.roomReconnectTimer = setTimeout(() => {
+            if (this.currentRoomChannel !== channel) return;
+            this.joinRealtimeRoom(pin, { ...participant, id: presenceKey }, onRoomUpdate, onHostAction, options);
+          }, delayMs);
         }
       });
 
@@ -334,11 +544,13 @@ export class SupabaseSyncService {
   }
 
   /**
-   * Leave room channel
+   * Leave room channel cleanly (untrack + unsubscribe + removeChannel + cancel reconnect timer)
    */
   leaveRoom(): void {
+    this.clearRoomReconnectTimer();
+    this.roomReconnectAttempts = 0;
     if (this.currentRoomChannel) {
-      this.currentRoomChannel.unsubscribe();
+      this.teardownRoomChannel(this.currentRoomChannel);
       this.currentRoomChannel = null;
     }
   }

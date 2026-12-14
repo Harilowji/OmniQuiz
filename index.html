@@ -456,16 +456,19 @@
             </div>
 
             <!-- Visual Analytics Charts (FSA Module Analytics) -->
-            <div class="analytics-charts-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0;">
-                <div class="chart-card" style="background: rgba(0,0,0,0.03); border-radius: 12px; padding: 12px; text-align: center;">
+            <div class="analytics-charts-grid">
+                <div class="chart-card">
                     <h4 style="margin: 0 0 8px 0; font-size: 0.85em; opacity: 0.8;">Biểu đồ Radar Kỹ Năng</h4>
                     <canvas id="radar-canvas" width="220" height="220" style="max-width: 100%; max-height: 220px; margin: 0 auto;"></canvas>
                 </div>
-                <div class="chart-card" style="background: rgba(0,0,0,0.03); border-radius: 12px; padding: 12px; text-align: center;">
+                <div class="chart-card">
                     <h4 style="margin: 0 0 8px 0; font-size: 0.85em; opacity: 0.8;">Phân Bố Thời Gian/Câu</h4>
                     <canvas id="time-dist-canvas" width="220" height="220" style="max-width: 100%; max-height: 220px; margin: 0 auto;"></canvas>
                 </div>
             </div>
+
+            <!-- Offline-First Outbox Sync & Retry Status Banner -->
+            <div id="modal-sync-status" class="sync-status-banner" role="status" aria-live="polite" aria-atomic="true" style="display: none;"></div>
 
             <div class="modal-actions">
                 <button class="btn-action" id="txt-modal-review">Xem lại bài làm</button>
