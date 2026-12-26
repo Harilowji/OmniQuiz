@@ -22,6 +22,7 @@ import { showProctoringBanner, showProctoringModal } from './proctoring-ui';
 import { showResultsModal as renderResultsModal, renderSyncStatusBanner } from './results-modal';
 import { showRoomShareModal as renderRoomShareModal } from './room-share-modal';
 import { shuffleExam } from '../features/exam-engine/exam-shuffle';
+import { scoreGdpt2018Question } from '../features/exam-engine/gdpt-scoring';
 import { errorTracker } from '../shared/telemetry/error-tracker';
 import { animeMascot } from '../features/mascot/anime-mascot';
 import { guildCardManager } from '../features/gamification/guild-card';
@@ -473,7 +474,7 @@ export class OmniQuizApp {
         bgVideo.style.display = '';
       }
     }
-    const mascot = document.getElementById('anime-mascot-container');
+    const mascot = document.getElementById('anime-mascot-widget');
     if (mascot) mascot.style.display = enabled ? 'none' : '';
   }
 
@@ -705,14 +706,17 @@ export class OmniQuizApp {
     animeMascot.onExamModeStart();
     proctoringService.startProctoring({
       onTier1Warning: (violation) => {
+        examStateMachine.recordViolation(violation);
         animeMascot.onTabSwitchWarning(1);
         this.showProctoringBanner(violation.detail);
       },
       onTier2Modal: (violation, resumeCallback) => {
+        examStateMachine.recordViolation(violation);
         animeMascot.onTabSwitchWarning(2);
         this.showProctoringModal(violation.detail, resumeCallback);
       },
-      onTier3Disqualified: () => {
+      onTier3Disqualified: (violation) => {
+        examStateMachine.recordViolation(violation);
         animeMascot.speak('🚫 Giám thị Sensei: Bạn đã vi phạm quy chế 3 lần và bị đình chỉ làm bài!', 8000, 'serious');
         alert('CẢNH BÁO VI PHẠM: Bạn đã vi phạm quy chế thi 3 lần. Bài thi sẽ bị thu và khóa kết quả!');
         examStateMachine.disqualify();
@@ -740,12 +744,15 @@ export class OmniQuizApp {
 
         let stateClass = '';
         if (this.isReviewMode && attempt) {
-          const userAns = answers[idx] || [];
-          const corrAns = q.correctAnswer || [];
-          const isCorrect =
-            userAns.length === corrAns.length && userAns.every((a) => corrAns.includes(a));
+          const userAns =
+            q.type === 'true_false' || q.type === 'true_false_group'
+              ? attempt.trueFalseAnswers?.[idx]
+              : q.type === 'short_answer' || q.type === 'fill_in'
+              ? attempt.shortAnswers?.[idx] ?? ''
+              : answers[idx] || [];
+          const isCorrect = Boolean(isAnswered && scoreGdpt2018Question(q, userAns).isFullyCorrect);
           if (isCorrect) stateClass = 'answered-exam correct-exam';
-          else if (userAns.length > 0) stateClass = 'wrong-exam';
+          else if (isAnswered) stateClass = 'wrong-exam';
           else stateClass = 'unattempted-exam';
         } else {
           if (isAnswered) stateClass = 'answered-exam';
@@ -821,10 +828,14 @@ export class OmniQuizApp {
     let wrongCount = 0;
     if (this.isReviewMode && attempt) {
       this.currentExam.questions.forEach((q, idx) => {
-        const userAns = answers[idx] || [];
-        const corrAns = q.correctAnswer || [];
-        const isCorrect =
-          userAns.length === corrAns.length && userAns.every((a) => corrAns.includes(a));
+        const hasAns = (answers[idx]?.length ?? 0) > 0;
+        const userAns =
+          q.type === 'true_false' || q.type === 'true_false_group'
+            ? attempt.trueFalseAnswers?.[idx]
+            : q.type === 'short_answer' || q.type === 'fill_in'
+            ? attempt.shortAnswers?.[idx] ?? ''
+            : answers[idx] || [];
+        const isCorrect = Boolean(hasAns && scoreGdpt2018Question(q, userAns).isFullyCorrect);
         if (!isCorrect) wrongCount++;
       });
     }
@@ -1182,9 +1193,14 @@ export class OmniQuizApp {
           visible = !hasAns;
         } else if (filterType === 'incorrect') {
           if (this.currentExam && this.currentExam.questions[idx]) {
-            const corrAns = this.currentExam.questions[idx]!.correctAnswer || [];
-            const userAns = answers[idx] || [];
-            const isCorrect = userAns.length === corrAns.length && userAns.every((a) => corrAns.includes(a));
+            const q = this.currentExam.questions[idx]!;
+            const userAns =
+              q.type === 'true_false' || q.type === 'true_false_group'
+                ? attempt?.trueFalseAnswers?.[idx]
+                : q.type === 'short_answer' || q.type === 'fill_in'
+                ? attempt?.shortAnswers?.[idx] ?? ''
+                : answers[idx] || [];
+            const isCorrect = Boolean(hasAns && scoreGdpt2018Question(q, userAns).isFullyCorrect);
             visible = !isCorrect;
           }
         }

@@ -8,12 +8,14 @@ import { examStateMachine } from '../../exam-engine/exam-state-machine';
 import { questionNavigator } from '../../exam-engine/question-navigator';
 import { KaTeXRenderer } from '../../../shared/renderers/katex';
 import { CodeRenderer } from '../../../shared/renderers/code';
-import { sanitizeHtml } from '../../../shared/security/sanitizer';
+import { escapeHtml, sanitizeHtml } from '../../../shared/security/sanitizer';
+import { scoreGdpt2018Question } from '../../exam-engine/gdpt-scoring';
 
 export class ExamView {
   private exam: Exam | null = null;
   private container: HTMLElement | null = null;
   private isReviewMode: boolean = false;
+  private unbindTouchSwipe: (() => void) | null = null;
 
   constructor() {}
 
@@ -66,6 +68,8 @@ export class ExamView {
     if (!this.container || !this.exam) return;
 
     const answers = attempt.answers || {};
+    const tfAnswers = attempt.trueFalseAnswers || {};
+    const shortAnswers = attempt.shortAnswers || {};
     const flagged = attempt.flaggedQuestions || [];
 
     const questionsHtml = this.exam.questions
@@ -74,41 +78,84 @@ export class ExamView {
         const isFlagged = flagged.includes(idx);
         const correctAnswers = q.correctAnswer || [];
 
-        const isFullyCorrect =
-          selected.length === correctAnswers.length &&
-          selected.every((a: number) => correctAnswers.includes(a));
-        const isUnanswered = selected.length === 0;
+        let isUnanswered = false;
+        let isFullyCorrect = false;
+        let correctSummary = correctAnswers.map((a) => String.fromCharCode(65 + a)).join(', ');
+        let optionsHtml = '';
+        let typeBadgeLabel = q.type === 'multiple' ? 'Chọn nhiều' : 'Một đáp án';
 
-        const correctLetters = correctAnswers.map((a) => String.fromCharCode(65 + a)).join(', ');
+        if (q.type === 'true_false' || q.type === 'true_false_group') {
+          typeBadgeLabel = 'Đúng / Sai (4 ý)';
+          const subState = tfAnswers[idx] || { a: null, b: null, c: null, d: null };
+          isUnanswered = !Object.values(subState).some((v) => v !== null && v !== undefined);
+          const graded = scoreGdpt2018Question(q, subState);
+          isFullyCorrect = !isUnanswered && graded.isFullyCorrect;
+          const items = q.subItems || [];
+          correctSummary = items.map((s) => `${s.id}:${s.isCorrect ? 'Đ' : 'S'}`).join(', ');
+          optionsHtml = items
+            .map((sub) => {
+              const userVal = subState[sub.id];
+              const match = userVal === sub.isCorrect;
+              const optClass = userVal === null || userVal === undefined ? 'option' : match ? 'option correct' : 'option incorrect';
+              return `
+                <div class="${optClass}" style="cursor: default;">
+                  <div class="option-indicator">${sub.id})</div>
+                  <div class="option-content">${KaTeXRenderer.renderTextWithMath(sub.text)}</div>
+                  <span style="margin-left: auto; font-weight: 700; color: ${match ? '#22c55e' : '#ef4444'};">
+                    ${userVal === null || userVal === undefined ? 'Chưa chọn' : userVal ? 'Chọn: Đúng' : 'Chọn: Sai'} (ĐA: ${sub.isCorrect ? 'Đúng' : 'Sai'})
+                  </span>
+                </div>
+              `;
+            })
+            .join('');
+        } else if (q.type === 'short_answer' || q.type === 'fill_in') {
+          typeBadgeLabel = 'Trả lời ngắn';
+          const userText = (shortAnswers[idx] || '').trim();
+          isUnanswered = userText.length === 0;
+          const graded = scoreGdpt2018Question(q, userText);
+          isFullyCorrect = !isUnanswered && graded.isFullyCorrect;
+          correctSummary = q.shortAnswerKey || '';
+          optionsHtml = `
+            <div class="option ${isUnanswered ? '' : isFullyCorrect ? 'correct' : 'incorrect'}" style="cursor: default;">
+              <div class="option-content">
+                <strong>Câu trả lời của bạn:</strong> ${escapeHtml(userText || '(Chưa nhập)')}
+                <span style="margin-left: 12px; color: #22c55e; font-weight: 700;">✓ Đáp án đúng: ${escapeHtml(q.shortAnswerKey || '--')}</span>
+              </div>
+            </div>
+          `;
+        } else {
+          isUnanswered = selected.length === 0;
+          const graded = scoreGdpt2018Question(q, selected);
+          isFullyCorrect = !isUnanswered && graded.isFullyCorrect;
+          optionsHtml = q.options
+            .map((optText: string, optIdx: number) => {
+              const isSel = selected.includes(optIdx);
+              const isCorr = correctAnswers.includes(optIdx);
+              const optLetter = String.fromCharCode(65 + optIdx);
+              const optContent = KaTeXRenderer.renderTextWithMath(optText);
+
+              let optClass = 'option';
+              if (isCorr) {
+                optClass += ' correct';
+              } else if (isSel && !isCorr) {
+                optClass += ' incorrect';
+              }
+
+              return `
+                <div class="${optClass}" data-q="${idx}" data-opt="${optIdx}" style="cursor: default;">
+                  <div class="option-indicator">${optLetter}</div>
+                  <div class="option-content">${optContent}</div>
+                  ${isCorr ? '<span style="margin-left: auto; color: #22c55e; font-weight: 700;">✓ Đáp án đúng</span>' : ''}
+                  ${isSel && !isCorr ? '<span style="margin-left: auto; color: #ef4444; font-weight: 700;">✗ Đã chọn sai</span>' : ''}
+                </div>
+              `;
+            })
+            .join('');
+        }
 
         const renderedQuestion = KaTeXRenderer.renderTextWithMath(
           CodeRenderer.parseMarkdownCodeBlocks(q.text)
         );
-
-        const optionsHtml = q.options
-          .map((optText: string, optIdx: number) => {
-            const isSel = selected.includes(optIdx);
-            const isCorr = correctAnswers.includes(optIdx);
-            const optLetter = String.fromCharCode(65 + optIdx);
-            const optContent = KaTeXRenderer.renderTextWithMath(optText);
-
-            let optClass = 'option';
-            if (isCorr) {
-              optClass += ' correct';
-            } else if (isSel && !isCorr) {
-              optClass += ' incorrect';
-            }
-
-            return `
-              <div class="${optClass}" data-q="${idx}" data-opt="${optIdx}" style="cursor: default;">
-                <div class="option-indicator">${optLetter}</div>
-                <div class="option-content">${optContent}</div>
-                ${isCorr ? '<span style="margin-left: auto; color: #22c55e; font-weight: 700;">✓ Đáp án đúng</span>' : ''}
-                ${isSel && !isCorr ? '<span style="margin-left: auto; color: #ef4444; font-weight: 700;">✗ Đã chọn sai</span>' : ''}
-              </div>
-            `;
-          })
-          .join('');
 
         const explanationHtml = q.explanation
           ? KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(q.explanation))
@@ -118,7 +165,7 @@ export class ExamView {
           ? `<span style="background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid #22c55e; font-size: 0.78rem; font-weight: 700; padding: 3px 8px; border-radius: 6px;">✓ ĐÚNG</span>`
           : isUnanswered
           ? `<span style="background: rgba(148, 163, 184, 0.15); color: #94a3b8; border: 1px solid #94a3b8; font-size: 0.78rem; font-weight: 700; padding: 3px 8px; border-radius: 6px;">⚠️ CHƯA LÀM</span>`
-          : `<span style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid #ef4444; font-size: 0.78rem; font-weight: 700; padding: 3px 8px; border-radius: 6px;">✗ SAI (ĐA: ${correctLetters})</span>`;
+          : `<span style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid #ef4444; font-size: 0.78rem; font-weight: 700; padding: 3px 8px; border-radius: 6px;">✗ SAI (ĐA: ${escapeHtml(correctSummary)})</span>`;
 
         const passageHtml = q.passage
           ? `
@@ -151,7 +198,7 @@ export class ExamView {
                 <div class="q-header">
                   <div class="q-header-left" style="display: flex; align-items: center; gap: 8px;">
                     <span class="question-title">Câu ${idx + 1}</span>
-                    <span class="q-badge-type">${q.type === 'multiple' ? 'Chọn nhiều' : 'Một đáp án'}</span>
+                    <span class="q-badge-type">${typeBadgeLabel}</span>
                     ${statusBadge}
                   </div>
                   <div style="font-size: 0.82rem; color: #94a3b8;">
@@ -173,8 +220,9 @@ export class ExamView {
 
     this.container.innerHTML = sanitizeHtml(questionsHtml);
 
-    // Bind touch & passage tabs
-    questionNavigator.bindTouchSwipe(this.container);
+    // Bind touch & passage tabs (clean up prior touch swipe listeners first)
+    this.unbindTouchSwipe?.();
+    this.unbindTouchSwipe = questionNavigator.bindTouchSwipe(this.container);
     this.container.querySelectorAll<HTMLButtonElement>('.passage-tab-btn').forEach((tabBtn) => {
       tabBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -201,7 +249,7 @@ export class ExamView {
       <div class="azota-exam-topbar" role="region" aria-label="Thanh trạng thái bài thi">
         <div class="azota-exam-topbar-left">
           <span class="azota-official-badge">${this.exam.mode === 'official' ? '🛡️ PHÒNG THI AZOTA' : '📝 BÀI THI CBT'}</span>
-          <span class="azota-exam-title-compact" title="${this.exam.title}">${this.exam.title}</span>
+          <span class="azota-exam-title-compact" title="${escapeHtml(this.exam.title)}">${escapeHtml(this.exam.title)}</span>
         </div>
         <div class="azota-exam-topbar-right">
           <span class="azota-progress-pill" id="azota-topbar-progress">Đã làm ${answeredCount}/${totalCount}</span>
@@ -262,7 +310,7 @@ export class ExamView {
           bodyInputHtml = `
             <div class="short-answer-input-wrap">
               <label for="short-ans-${idx}" class="short-answer-hint">Nhập đáp án số hoặc chuỗi ngắn (VD: 12.5 hoặc -4):</label>
-              <input type="text" id="short-ans-${idx}" class="short-answer-input" data-q="${idx}" value="${curText.replace(/"/g, '&quot;')}" placeholder="Nhập câu trả lời..." autocomplete="off" />
+              <input type="text" id="short-ans-${idx}" class="short-answer-input" data-q="${idx}" value="${escapeHtml(curText)}" placeholder="Nhập câu trả lời..." autocomplete="off" />
             </div>
           `;
         } else {
@@ -359,15 +407,20 @@ export class ExamView {
   private bindEvents(): void {
     if (!this.container) return;
 
-    questionNavigator.bindTouchSwipe(this.container);
+    this.unbindTouchSwipe?.();
+    this.unbindTouchSwipe = questionNavigator.bindTouchSwipe(this.container);
 
-    // Topbar Submit CTA
+    // Topbar Submit CTA (routes through confirmation modal button if present)
     this.container.querySelector('#btn-azota-topbar-submit')?.addEventListener('click', () => {
-      const mainSubmitBtn = document.getElementById('submit-btn') as HTMLButtonElement | null;
+      const mainSubmitBtn = (
+        document.getElementById('finish-btn') ||
+        document.getElementById('txt-btn-submit-aside') ||
+        document.getElementById('submit-btn')
+      ) as HTMLButtonElement | null;
       if (mainSubmitBtn) {
         mainSubmitBtn.click();
       } else {
-        examStateMachine.submit();
+        void examStateMachine.submit();
       }
     });
 

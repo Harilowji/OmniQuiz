@@ -3,7 +3,7 @@
   "cleanUrls": true,
   "rewrites": [
     {
-      "source": "/((?!assets/|fixtures/|sw\\.js|manifest\\.json).*)",
+      "source": "/((?!assets/|fixtures/|sw\\.js|registerSW\\.js|workbox-.*\\.js|manifest\\.json).*)",
       "destination": "/index.html"
     }
   ],
@@ -48,6 +48,18 @@
         {
           "key": "X-XSS-Protection",
           "value": "1; mode=block"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(self), microphone=(), geolocation=()"
+        },
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=63072000; includeSubDomains; preload"
         }
       ]
     }

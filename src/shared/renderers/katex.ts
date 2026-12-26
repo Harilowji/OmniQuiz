@@ -15,7 +15,7 @@ export class KaTeXRenderer {
         displayMode,
         throwOnError: false,
         output: 'htmlAndMathml',
-        trust: true,
+        trust: false,
         strict: false,
       });
     } catch (err) {

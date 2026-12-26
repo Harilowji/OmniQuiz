@@ -6,6 +6,7 @@
 
 import { supabaseSync } from '../../shared/db/supabase';
 import { offlineSyncQueue } from '../../shared/db/offline-queue';
+import { escapeHtml } from '../../shared/security/sanitizer';
 
 export type GuildRankTier = 'S' | 'A' | 'B' | 'C' | 'D';
 
@@ -135,6 +136,22 @@ export class GuildCardManager {
 
     const leveledUp = this.profile.level > oldLevel;
     return { bonusExp, leveledUp };
+  }
+
+  /**
+   * Persists an unlocked guild title (e.g. from Boss Raid victories)
+   */
+  public setGuildTitle(title: string): void {
+    const clean = title.trim();
+    if (!clean) return;
+    this.profile.guildTitle = clean;
+    this.saveProfile();
+    if (typeof document !== 'undefined') {
+      const container = document.getElementById('guild-card-container');
+      if (container) {
+        this.renderTo(container);
+      }
+    }
   }
 
   /**
@@ -270,12 +287,12 @@ export class GuildCardManager {
       <div class="guild-card-inner rank-${this.profile.rankTier.toLowerCase()}">
         <div class="guild-card-header">
           <div class="guild-avatar-box">
-            <span class="guild-avatar-emoji">${this.profile.avatarEmoji}</span>
-            <span class="guild-rank-tag" style="background: ${rankInfo.color};">${this.profile.rankTier}</span>
+            <span class="guild-avatar-emoji">${escapeHtml(this.profile.avatarEmoji)}</span>
+            <span class="guild-rank-tag" style="background: ${rankInfo.color};">${escapeHtml(this.profile.rankTier)}</span>
           </div>
           <div class="guild-user-meta">
-            <div class="guild-user-title">${this.profile.guildTitle}</div>
-            <div class="guild-user-name">${this.profile.username} <span class="guild-level-badge">Lv.${this.profile.level}</span></div>
+            <div class="guild-user-title">${escapeHtml(this.profile.guildTitle)}</div>
+            <div class="guild-user-name">${escapeHtml(this.profile.username)} <span class="guild-level-badge">Lv.${this.profile.level}</span></div>
           </div>
           <div class="guild-streak-pill" title="Chuỗi ngày luyện đề liên tiếp">
             🔥 <strong>${this.profile.streakDays}</strong> ngày

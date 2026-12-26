@@ -178,12 +178,12 @@ export class AiSenseiDrawer {
   private bindEvents(activeQ: Question | null): void {
     if (!this.drawerEl) return;
 
-    // Close on backdrop or X button
-    this.drawerEl.addEventListener('click', (e) => {
+    // Close on backdrop or X button (overwrite onclick to avoid listener accumulation across re-renders)
+    this.drawerEl.onclick = (e) => {
       if (e.target === this.drawerEl) {
         this.close();
       }
-    });
+    };
 
     document.getElementById('btn-close-sensei-drawer')?.addEventListener('click', () => {
       this.close();
@@ -225,14 +225,27 @@ export class AiSenseiDrawer {
     }
 
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.4, maxOutputTokens: 1024 },
-      }),
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30_000);
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.4, maxOutputTokens: 1024 },
+        }),
+      });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error('Gemini API quá thời gian chờ (30s). Vui lòng thử lại.');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (!response.ok) {
       const errText = await response.text().catch(() => '');

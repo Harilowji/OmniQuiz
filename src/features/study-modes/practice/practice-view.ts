@@ -17,6 +17,7 @@ export class PracticeView {
   private container: HTMLElement | null = null;
   private isEliminateMode: boolean = false;
   private processedQuestions = new Set<number>();
+  private unbindTouchSwipe: (() => void) | null = null;
 
   constructor() {}
 
@@ -151,7 +152,8 @@ export class PracticeView {
   private bindEvents(): void {
     if (!this.container) return;
 
-    questionNavigator.bindTouchSwipe(this.container);
+    this.unbindTouchSwipe?.();
+    this.unbindTouchSwipe = questionNavigator.bindTouchSwipe(this.container);
 
     // Option clicks & Strikethrough clicks
     this.container.querySelectorAll('.option').forEach((el) => {
@@ -236,10 +238,12 @@ export class PracticeView {
       document.body.appendChild(modal);
     }
 
-    const renderedQuestion = KaTeXRenderer.renderTextWithMath(q.text);
-    const renderedExplanation = q.explanation
-      ? KaTeXRenderer.renderTextWithMath(q.explanation)
-      : 'Để giải quyết câu hỏi này, bạn cần xác định bản chất hiện tượng/công thức cốt lõi và loại trừ các phương án gây nhiễu.';
+    const renderedQuestion = sanitizeHtml(KaTeXRenderer.renderTextWithMath(q.text));
+    const renderedExplanation = sanitizeHtml(
+      q.explanation
+        ? KaTeXRenderer.renderTextWithMath(q.explanation)
+        : 'Để giải quyết câu hỏi này, bạn cần xác định bản chất hiện tượng/công thức cốt lõi và loại trừ các phương án gây nhiễu.'
+    );
 
     modal.innerHTML = `
       <div style="
@@ -277,9 +281,9 @@ export class PracticeView {
     modal.querySelector('#btn-close-ai-explain')?.addEventListener('click', () => {
       if (modal) modal.style.display = 'none';
     });
-    modal.addEventListener('click', (e) => {
+    modal.onclick = (e) => {
       if (e.target === modal) modal.style.display = 'none';
-    });
+    };
   }
 
   /**

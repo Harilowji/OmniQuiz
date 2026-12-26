@@ -461,14 +461,15 @@ export class QuestionStudio {
       return;
     }
 
-    const apiKey = localStorage.getItem('omniquiz_gemini_api_key') || '';
+    let apiKey = (localStorage.getItem('omniquiz_gemini_api_key') || '').trim();
     if (!apiKey) {
       const enteredKey = prompt(
         'Vui lòng nhập Google Gemini API Key để kích hoạt AI Tự động giải và điền đáp án:\n(Khóa được lưu cục bộ trên trình duyệt của bạn)',
         ''
       );
       if (enteredKey && enteredKey.trim()) {
-        localStorage.setItem('omniquiz_gemini_api_key', enteredKey.trim());
+        apiKey = enteredKey.trim();
+        localStorage.setItem('omniquiz_gemini_api_key', apiKey);
       } else {
         return;
       }
@@ -502,16 +503,24 @@ Trả về DUY NHẤT một chuỗi JSON mảng (không thêm text ngoài JSON):
 DANH SÁCH CÂU HỎI CẦN GIẢI:
 ${questionsPrompt}`;
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: systemPrompt }] }],
-          }),
-        }
-      );
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30_000);
+      let res: Response;
+      try {
+        res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: systemPrompt }] }],
+            }),
+          }
+        );
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
       if (!res.ok) {
         throw new Error(`Gemini API returned status ${res.status}`);

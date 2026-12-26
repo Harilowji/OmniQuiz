@@ -91,3 +91,36 @@ export function escapeHtml(raw: string | undefined | null): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
+
+/**
+ * Validates image/media URLs to block javascript:, vbscript:, and non-image data: URIs.
+ */
+export function sanitizeSafeUrl(raw: string | undefined | null): string {
+  if (!raw) return '';
+  const trimmed = String(raw).trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^blob:/i.test(trimmed)) return trimmed;
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,/i.test(trimmed)) return trimmed;
+  // Allow relative local asset paths, but block protocol-relative //evil.com
+  if (/^(?:\/(?!\/)|assets\/|\.\/)/i.test(trimmed)) return trimmed;
+  return '';
+}
+
+/**
+ * Neutralizes CSV/Excel formula injection (CWE-1236) by prefixing cells that
+ * begin with spreadsheet formula triggers (=, +, -, @, tab, CR) with a leading
+ * apostrophe, while preserving plain negative numbers (e.g. -4, -12.5) and '--'.
+ */
+export function sanitizeCsvCell(raw: string | number | undefined | null): string {
+  if (raw === undefined || raw === null) return '';
+  const str = String(raw);
+  if (!str) return '';
+  if (str === '--' || /^-\d+(?:\.\d+)?$/.test(str)) {
+    return str;
+  }
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}

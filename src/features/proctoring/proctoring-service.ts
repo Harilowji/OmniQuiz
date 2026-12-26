@@ -74,6 +74,10 @@ export class ProctoringService {
     this.cancelBlurCheck();
 
     if (typeof window !== 'undefined') {
+      if (this.resizeDebounce) {
+        window.clearTimeout(this.resizeDebounce);
+        this.resizeDebounce = 0;
+      }
       window.removeEventListener('keydown', this.handleKeyDown, true);
       document.removeEventListener('contextmenu', this.handleContextMenu, true);
       document.removeEventListener('copy', this.handleCopyCut, true);
@@ -255,7 +259,7 @@ export class ProctoringService {
       if (!this.isActive) return;
       const isBlurred =
         typeof document !== 'undefined' &&
-        (typeof document.hasFocus === 'function' ? !document.hasFocus() : false || document.hidden);
+        ((typeof document.hasFocus === 'function' && !document.hasFocus()) || Boolean(document.hidden));
 
       if (isBlurred) {
         this.recordViolation(type, message);

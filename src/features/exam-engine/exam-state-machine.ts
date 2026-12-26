@@ -3,9 +3,10 @@
  * Governs active exam state, timer ticks, auto-save to Dexie every 2s, and grading logic.
  */
 
-import type { Exam, ExamAttempt, StudyMode, Question } from '../../shared/types';
+import type { Exam, ExamAttempt, ExamViolation, StudyMode, Question } from '../../shared/types';
 import { localDB } from '../../shared/db/dexie-db';
 import { offlineSyncQueue } from '../../shared/db/offline-queue';
+import { scoreGdpt2018Question } from './gdpt-scoring';
 
 export type ExamState =
   | 'IDLE'
@@ -331,6 +332,18 @@ export class ExamStateMachine {
   }
 
   /**
+   * Record a proctoring violation into the active attempt and persist to Dexie checkpoint.
+   */
+  public recordViolation(violation: ExamViolation): void {
+    if (!this.currentAttempt || this.currentAttempt.isCompleted) return;
+    const exists = this.currentAttempt.violations.some((v) => v.id === violation.id);
+    if (!exists) {
+      this.currentAttempt.violations.push({ ...violation });
+      void this.saveToDexie();
+    }
+  }
+
+  /**
    * Disqualify candidate due to excessive violations.
    * Idempotent: persists attempt to Dexie (clearing active checkpoint) and queues cloud sync.
    */
@@ -516,31 +529,40 @@ export class ExamStateMachine {
   }
 
   private recordTimeSpent(qIndex: number): void {
-    if (!this.currentAttempt) return;
-    const elapsedSeconds = Math.round((Date.now() - this.questionStartTime) / 1000);
+    if (!this.currentAttempt || qIndex < 0) return;
+    const now = Date.now();
+    const elapsedSeconds = Math.round((now - this.questionStartTime) / 1000);
     const prev = this.currentAttempt.timeSpentPerQuestion[qIndex] || 0;
     this.currentAttempt.timeSpentPerQuestion[qIndex] = prev + Math.max(0, elapsedSeconds);
+    this.questionStartTime = now;
   }
 
   private calculateFinalGrading(): void {
     if (!this.currentAttempt || !this.currentExam) return;
 
     let correctCount = 0;
+    let earnedPoints = 0;
+    let maxPoints = 0;
     const totalQ = this.currentExam.questions.length;
 
     this.currentExam.questions.forEach((q: Question, idx: number) => {
-      const userAnswers = this.currentAttempt!.answers[idx] || [];
-      const correctAnswers = q.correctAnswer;
+      let userAnswer: unknown;
+      if (q.type === 'true_false' || q.type === 'true_false_group') {
+        userAnswer = this.currentAttempt!.trueFalseAnswers?.[idx];
+      } else if (q.type === 'short_answer' || q.type === 'fill_in') {
+        userAnswer = this.currentAttempt!.shortAnswers?.[idx] ?? '';
+      } else {
+        userAnswer = this.currentAttempt!.answers[idx] || [];
+      }
 
-      const isMatch =
-        userAnswers.length === correctAnswers.length &&
-        userAnswers.every((ans) => correctAnswers.includes(ans));
-
-      if (isMatch) correctCount++;
+      const graded = scoreGdpt2018Question(q, userAnswer);
+      earnedPoints += graded.earnedPoints;
+      maxPoints += graded.maxPoints;
+      if (graded.isFullyCorrect) correctCount++;
     });
 
     const accuracy = totalQ > 0 ? Math.round((correctCount / totalQ) * 100) : 0;
-    const score = totalQ > 0 ? Math.round((correctCount / totalQ) * 100) : 0;
+    const score = maxPoints > 0 ? Math.round((earnedPoints / maxPoints) * 100) : 0;
 
     this.currentAttempt.isCompleted = true;
     this.currentAttempt.submittedAt = Date.now();

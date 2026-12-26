@@ -18,7 +18,7 @@ import {
   Legend,
 } from 'chart.js';
 import type { Exam, ExamAttempt, ExamAnalyticsReport, SubjectSkillMastery, QuestionTimeAnalysis } from '../../shared/types';
-import { escapeHtml } from '../../shared/security/sanitizer';
+import { escapeHtml, sanitizeCsvCell } from '../../shared/security/sanitizer';
 import { scoreGdpt2018Question } from '../exam-engine/gdpt-scoring';
 
 export interface ClassSubmissionRecord {
@@ -79,20 +79,35 @@ export class AnalyticsService {
     let correctCount = 0;
     let wrongCount = 0;
     let unansweredCount = 0;
+    let earnedPoints = 0;
+    let maxPoints = 0;
 
     const subjectMap: Record<string, { correct: number; total: number }> = {};
     const timeDistribution: QuestionTimeAnalysis[] = [];
 
     exam.questions.forEach((q, idx) => {
-      const userAnswers = attempt.answers[idx] || [];
-      const correctAnswers = q.correctAnswer;
       const timeSpent = attempt.timeSpentPerQuestion[idx] || 0;
+      let isAnswered = false;
+      let userAnswer: unknown;
 
-      const isAnswered = userAnswers.length > 0;
-      const isCorrect =
-        isAnswered &&
-        userAnswers.length === correctAnswers.length &&
-        userAnswers.every((ans) => correctAnswers.includes(ans));
+      if (q.type === 'true_false' || q.type === 'true_false_group') {
+        const tf = attempt.trueFalseAnswers?.[idx];
+        userAnswer = tf;
+        isAnswered = Boolean(tf && Object.values(tf).some((v) => v !== null && v !== undefined));
+      } else if (q.type === 'short_answer' || q.type === 'fill_in') {
+        const shortVal = attempt.shortAnswers?.[idx] ?? '';
+        userAnswer = shortVal;
+        isAnswered = shortVal.trim().length > 0;
+      } else {
+        const mcAnswers = attempt.answers[idx] || [];
+        userAnswer = mcAnswers;
+        isAnswered = mcAnswers.length > 0;
+      }
+
+      const graded = scoreGdpt2018Question(q, userAnswer);
+      earnedPoints += graded.earnedPoints;
+      maxPoints += graded.maxPoints;
+      const isCorrect = isAnswered && graded.isFullyCorrect;
 
       if (!isAnswered) unansweredCount++;
       else if (isCorrect) correctCount++;
@@ -121,7 +136,7 @@ export class AnalyticsService {
       masteryPercentage: stats.total > 0 ? Math.round((stats.correct / stats.total) * 100) : 0,
     }));
 
-    const scorePercentage = totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
+    const scorePercentage = maxPoints > 0 ? Math.round((earnedPoints / maxPoints) * 100) : 0;
     const totalTimeSpentSeconds = Object.values(attempt.timeSpentPerQuestion).reduce((a, b) => a + b, 0);
     const averageTimePerQuestion =
       totalQuestions > 0 ? Math.round(totalTimeSpentSeconds / totalQuestions) : 0;
@@ -453,13 +468,14 @@ export class AnalyticsService {
    * Export CSV Gradebook
    */
   public exportCSVGradebook(report: ExamAnalyticsReport): void {
+    const escapeCell = (val: string) => `"${sanitizeCsvCell(val).replace(/"/g, '""')}"`;
     const rows = [
       ['Câu số', 'Thời gian làm (giây)', 'Kết quả', 'Độ khó'],
       ...report.timeDistribution.map((t) => [
         t.questionIndex.toString(),
         t.timeSpentSeconds.toString(),
         t.isCorrect ? 'ĐÚNG' : 'SAI',
-        t.difficulty || 'Bình thường',
+        escapeCell(t.difficulty || 'Bình thường'),
       ]),
     ];
 

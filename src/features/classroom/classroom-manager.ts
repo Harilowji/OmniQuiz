@@ -7,7 +7,7 @@
  */
 
 import { supabaseSync } from '../../shared/db/supabase';
-import { escapeHtml } from '../../shared/security/sanitizer';
+import { escapeHtml, sanitizeCsvCell } from '../../shared/security/sanitizer';
 import { renderQrToCanvas as renderRealQrToCanvas } from '../../shared/components/qr-renderer';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 
@@ -341,7 +341,7 @@ export class ClassroomManager {
           <div style="padding: 18px 24px; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: space-between;">
             <div>
               <h2 style="margin: 0; font-size: 1.35rem; color: #f8fafc; display: flex; align-items: center; gap: 8px;">
-                📡 Giám Sát Phòng Thi Trực Tuyến <span style="background: rgba(0,240,255,0.15); color: #00f0ff; padding: 2px 10px; border-radius: 8px; font-family: monospace;">#${roomCode}</span>
+                📡 Giám Sát Phòng Thi Trực Tuyến <span id="proctor-modal-room-code" style="background: rgba(0,240,255,0.15); color: #00f0ff; padding: 2px 10px; border-radius: 8px; font-family: monospace;">#${escapeHtml(roomCode)}</span>
               </h2>
               <p style="margin: 4px 0 0; color: #94a3b8; font-size: 0.88rem;">Theo dõi thời gian thực tiến độ làm bài và cảnh báo rời tab gian lận F12</p>
             </div>
@@ -366,6 +366,11 @@ export class ClassroomManager {
     }
 
     modal.style.display = 'flex';
+
+    const roomBadge = modal.querySelector('#proctor-modal-room-code');
+    if (roomBadge) {
+      roomBadge.textContent = `#${roomCode}`;
+    }
 
     const btnClose = modal.querySelector<HTMLButtonElement>('#btn-close-proctor-modal');
     if (btnClose) {
@@ -537,8 +542,8 @@ export class ClassroomManager {
 
     const escapeCsv = (val: string | number | undefined | null): string => {
       if (val === undefined || val === null) return '""';
-      const str = String(val).replace(/"/g, '""');
-      return `"${str}"`;
+      const safe = sanitizeCsvCell(val).replace(/"/g, '""');
+      return `"${safe}"`;
     };
 
     const rows = list.map((s, idx) => [

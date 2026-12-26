@@ -5,6 +5,7 @@
  */
 
 import { KaTeXRenderer } from '../../shared/renderers/katex';
+import { sanitizeHtml } from '../../shared/security/sanitizer';
 
 export type MascotMood = 'happy' | 'excited' | 'thinking' | 'serious' | 'proud';
 
@@ -45,14 +46,16 @@ export class AnimeMascot {
     this.bubbleEl = document.getElementById('mascot-speech-bubble');
     this.avatarEl = document.getElementById('mascot-avatar-btn');
 
+    if (this.avatarEl) {
+      this.avatarEl.onclick = () => {
+        this.onMascotClick();
+      };
+    }
+
     if (!this.isMascotEnabled) {
       this.containerEl.style.display = 'none';
       return;
     }
-
-    this.avatarEl?.addEventListener('click', () => {
-      this.onMascotClick();
-    });
 
     // Initial greeting after 1.5 seconds
     setTimeout(() => {
@@ -147,9 +150,11 @@ export class AnimeMascot {
     this.currentCombo = 0;
     this.setMood('thinking');
 
-    const expText = explanation
-      ? KaTeXRenderer.renderTextWithMath(explanation.length > 220 ? `${explanation.slice(0, 215)}...` : explanation)
-      : 'Đừng lo lắng Senpai! Hãy đọc lại kỹ câu hỏi hoặc bấm hỏi Sensei để được giải thích chi tiết!';
+    const expText = sanitizeHtml(
+      explanation
+        ? KaTeXRenderer.renderTextWithMath(explanation.length > 220 ? `${explanation.slice(0, 215)}...` : explanation)
+        : 'Đừng lo lắng Senpai! Hãy đọc lại kỹ câu hỏi hoặc bấm hỏi Sensei để được giải thích chi tiết!'
+    );
 
     const textEl = document.getElementById('mascot-bubble-text');
     if (textEl) {

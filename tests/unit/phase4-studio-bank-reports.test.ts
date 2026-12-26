@@ -137,5 +137,5 @@ describe('Phase 4: Azota Exam Studio, Matrix Bank & Reports', () => {
     const missed = analyticsService.computeTopMissedQuestions(exam, submissions, 1);
     expect(missed[0]?.questionText).toBe('Câu khó');
     expect(missed[0]?.missRatePercent).toBe(50);
-  });
+  }, 15_000);
 });

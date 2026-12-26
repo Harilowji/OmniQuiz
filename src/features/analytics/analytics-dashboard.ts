@@ -289,7 +289,7 @@ export class AnalyticsDashboard {
                   </div>
                   ${
                     w.question.explanation
-                      ? `<div class="weakness-explanation">💡 <em>Lời giải:</em> ${w.question.explanation}</div>`
+                      ? `<div class="weakness-explanation">💡 <em>Lời giải:</em> ${sanitizeHtml(w.question.explanation)}</div>`
                       : ''
                   }
                 </div>
@@ -351,7 +351,7 @@ export class AnalyticsDashboard {
                         return `
                       <tr>
                         <td>
-                          <strong>${att.examTitle}</strong>
+                          <strong>${escapeHtml(att.examTitle)}</strong>
                           <small style="display: block; color: var(--text-muted); font-size: 0.78rem;">${dateStr}</small>
                         </td>
                         <td><span class="badge-mode">${modeLabel}</span></td>
@@ -359,7 +359,7 @@ export class AnalyticsDashboard {
                         <td>${accStr}</td>
                         <td>${Math.round((att.totalDurationSeconds - att.timeRemainingSeconds) / 60)} phút</td>
                         <td>
-                          <button type="button" class="btn-action btn-sm btn-inspect-attempt" data-attempt-id="${att.id}">
+                          <button type="button" class="btn-action btn-sm btn-inspect-attempt" data-attempt-id="${escapeHtml(att.id)}">
                             🔍 Xem lại
                           </button>
                         </td>

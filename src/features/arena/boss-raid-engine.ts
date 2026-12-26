@@ -215,10 +215,8 @@ export class BossRaidEngine {
 
     if (isVictorious) {
       soundEngine.playVictory();
-      // Award Title to player profile
-      const prof = guildCardManager.getProfile();
-      prof.guildTitle = boss.titleAwarded;
-      guildCardManager.saveProfile();
+      // Award Title to player profile and persist
+      guildCardManager.setGuildTitle(boss.titleAwarded);
     }
 
     return {

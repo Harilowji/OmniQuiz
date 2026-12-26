@@ -14,6 +14,7 @@
 import type { Exam, Question, QuestionType, ParserWarning } from '../../shared/types';
 import type { ParseExamReportResult } from './document-parser';
 import { KaTeXRenderer } from '../../shared/renderers/katex';
+import { sanitizeHtml, sanitizeSafeUrl } from '../../shared/security/sanitizer';
 
 type FilterType = 'all' | 'missing_answer' | 'missing_options';
 
@@ -352,16 +353,17 @@ export class SmartReviewEditor {
         </div>
 
         <!-- Attached Image Thumbnail (if any) -->
-        ${
-          q.mediaUrl || q.imageUrl
+        ${(() => {
+          const safeImgSrc = sanitizeSafeUrl(q.mediaUrl || q.imageUrl || '');
+          return safeImgSrc
             ? `
           <div class="review-image-attachment" id="review-img-wrap-${q.index}">
-            <img src="${this.escapeHtml(q.mediaUrl || q.imageUrl || '')}" alt="Hình đính kèm câu ${q.index}" class="review-attached-img" />
+            <img src="${this.escapeHtml(safeImgSrc)}" alt="Hình đính kèm câu ${q.index}" class="review-attached-img" />
             <button type="button" class="btn-remove-attachment" data-action="remove-img" data-q-index="${q.index}" title="Xóa hình ảnh này">🗑️ Xóa ảnh</button>
           </div>
         `
-            : ''
-        }
+            : '';
+        })()}
 
         <!-- Question Specific Answer Control: Part I / Part II / Part III -->
         ${
@@ -978,7 +980,9 @@ export class SmartReviewEditor {
 
     if (text.includes('$') || text.includes('\\frac') || text.includes('\\sqrt')) {
       previewEl.style.display = 'block';
-      previewEl.innerHTML = `<span class="math-preview-tag">📐 Xem trước KaTeX:</span> ${KaTeXRenderer.renderTextWithMath(text)}`;
+      previewEl.innerHTML = sanitizeHtml(
+        `<span class="math-preview-tag">📐 Xem trước KaTeX:</span> ${KaTeXRenderer.renderTextWithMath(text)}`
+      );
     } else {
       previewEl.style.display = 'none';
       previewEl.innerHTML = '';

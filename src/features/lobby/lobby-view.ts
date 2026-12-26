@@ -458,7 +458,9 @@ export class LobbyView {
 
     guildCardManager.renderTo(container, (mode) => {
       if (mode === 'practice') {
-        const sampleBtn = document.getElementById('btn-open-gallery-modal');
+        const sampleBtn =
+          document.getElementById('btn-open-sample-gallery') ||
+          document.getElementById('btn-open-gallery-modal');
         if (sampleBtn) sampleBtn.click();
       } else {
         // Open Boss Raid Arena Modal
@@ -516,7 +518,7 @@ export class LobbyView {
       }
       if (!raw) return;
 
-      const pinMatch = raw.match(/(?:pin=|^)(\d{6})(?:$|&)/i);
+      const pinMatch = raw.match(/(?:pin=|room=|^)(\d{6})(?:$|&|#)/i);
       if (pinMatch && pinMatch[1]) {
         this.fillPinInputs(pinMatch[1]);
         const nameInput = document.getElementById('input-join-name') as HTMLInputElement | null;
@@ -524,7 +526,7 @@ export class LobbyView {
         return;
       }
 
-      const shareMatch = raw.match(/(?:share=|#share=)([A-Za-z0-9_-]+)/);
+      const shareMatch = raw.match(/(?:share=|#share=)([^&\s]+)/);
       const payload = shareMatch?.[1] || raw;
       if (payload.length > 20) {
         const { shareExamLinkService } = await import('../classroom/share-exam-link');

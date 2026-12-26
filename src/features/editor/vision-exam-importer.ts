@@ -7,11 +7,30 @@
 import { Question } from '../../shared/types';
 import { animeMascot } from '../mascot/anime-mascot';
 import { soundEngine } from '../../shared/audio/sound-engine';
+import { escapeHtml } from '../../shared/security/sanitizer';
 
 const API_KEY_STORAGE = 'omniquiz_gemini_api_key';
+const GEMINI_TIMEOUT_MS = 30_000;
 
 export class VisionExamImporter {
+  private activePasteHandler: ((e: ClipboardEvent) => void) | null = null;
+
   constructor() {}
+
+  private async fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error('Yêu cầu Gemini API quá thời gian chờ (30s). Vui lòng thử lại.');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   public getSavedApiKey(): string {
     try {
@@ -101,7 +120,7 @@ export class VisionExamImporter {
       if (!file) continue;
       const { base64, mimeType } = await this.compressImage(file);
 
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
 
       const prompt = `
 Bạn là chuyên gia chuyển đổi và trích xuất đề thi học thuật tiếng Việt hàng đầu.
@@ -125,7 +144,7 @@ QUY TẮC BẮT BUỘC:
 Không được thêm bất kỳ văn bản chào hỏi hay giải thích nào ngoài khối JSON.
 `;
 
-      const response = await fetch(endpoint, {
+      const response = await this.fetchWithTimeout(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -200,7 +219,7 @@ Không được thêm bất kỳ văn bản chào hỏi hay giải thích nào n
       throw new Error('Chưa có Google Gemini API Key. Vui lòng nhập API Key để tiếp tục.');
     }
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
 
     const prompt = `
 Bạn là giáo viên biên soạn đề thi chuyên nghiệp theo chuẩn Bộ Giáo Dục.
@@ -226,7 +245,7 @@ QUY TẮC BIÊN SOẠN BẮT BUỘC:
 Không được thêm bất kỳ văn bản chào hỏi hay Markdown nào ngoài khối JSON.
 `;
 
-    const response = await fetch(endpoint, {
+    const response = await this.fetchWithTimeout(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -342,7 +361,7 @@ Không được thêm bất kỳ văn bản chào hỏi hay Markdown nào ngoài
           <div class="vision-api-key-box">
             <label for="input-vision-gemini-key">🔑 Google Gemini API Key:</label>
             <div style="display: flex; gap: 8px; margin-top: 4px;">
-              <input type="password" id="input-vision-gemini-key" class="custom-select" value="${savedKey}" placeholder="Nhập API Key để kích hoạt AI Vision..." style="flex: 1; padding: 8px 12px; font-size: 0.88rem;">
+              <input type="password" id="input-vision-gemini-key" class="custom-select" value="${escapeHtml(savedKey)}" placeholder="Nhập API Key để kích hoạt AI Vision..." style="flex: 1; padding: 8px 12px; font-size: 0.88rem;">
               <button type="button" id="btn-save-vision-key" class="btn-action btn-primary" style="padding: 8px 14px; font-weight: 600;">Lưu Key</button>
             </div>
             <small style="color: var(--text-muted); display: block; margin-top: 4px;">
@@ -395,7 +414,7 @@ Không được thêm bất kỳ văn bản chào hỏi hay Markdown nào ngoài
         const item = document.createElement('div');
         item.className = 'vision-preview-item';
         item.innerHTML = `
-          <span>📄 ${f.name} (${Math.round(f.size / 1024)} KB)</span>
+          <span>📄 ${escapeHtml(f.name)} (${Math.round(f.size / 1024)} KB)</span>
           <button type="button" class="btn-remove-preview" data-idx="${i}">✕</button>
         `;
         previewList.appendChild(item);
@@ -450,6 +469,10 @@ Không được thêm bất kỳ văn bản chào hỏi hay Markdown nào ngoài
         }
       }
     };
+    if (this.activePasteHandler) {
+      window.removeEventListener('paste', this.activePasteHandler);
+    }
+    this.activePasteHandler = onPaste;
     window.addEventListener('paste', onPaste);
 
     modal.querySelector('#btn-save-vision-key')?.addEventListener('click', () => {
@@ -462,7 +485,10 @@ Không được thêm bất kỳ văn bản chào hỏi hay Markdown nào ngoài
 
     const closeModal = () => {
       if (modal) modal.style.display = 'none';
-      window.removeEventListener('paste', onPaste);
+      if (this.activePasteHandler) {
+        window.removeEventListener('paste', this.activePasteHandler);
+        this.activePasteHandler = null;
+      }
     };
 
     modal.querySelector('#btn-close-vision-modal')?.addEventListener('click', closeModal);
@@ -560,7 +586,7 @@ Không được thêm bất kỳ văn bản chào hỏi hay Markdown nào ngoài
 
           <div class="vision-api-key-box">
             <label for="input-topic-gemini-key">🔑 Google Gemini API Key:</label>
-            <input type="password" id="input-topic-gemini-key" class="custom-select" value="${savedKey}" placeholder="Nhập Gemini API Key..." style="width: 100%; margin-top: 4px; padding: 8px 12px; font-size: 0.88rem;">
+            <input type="password" id="input-topic-gemini-key" class="custom-select" value="${escapeHtml(savedKey)}" placeholder="Nhập Gemini API Key..." style="width: 100%; margin-top: 4px; padding: 8px 12px; font-size: 0.88rem;">
           </div>
 
           <div id="topic-status-box" class="vision-status-box" style="display: none; margin-top: 12px;">
