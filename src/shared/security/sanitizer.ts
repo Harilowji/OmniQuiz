@@ -23,9 +23,10 @@ const SANITIZE_CONFIG: Config = {
     'aria-hidden', 'aria-pressed', 'aria-selected', 'aria-label', 'role', 'tabindex', 'href', 'target', 'rel',
     'type', 'disabled', 'for', 'value', 'placeholder', 'autocomplete',
     'data-q', 'data-opt', 'data-rate', 'data-sub', 'data-val', 'data-tab',
-    // SVG attributes
-    'viewBox', 'xmlns', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
-    'stroke-linejoin', 'd', 'cx', 'cy', 'r', 'x', 'y'
+    // SVG & MathML attributes (preserveAspectRatio is required by KaTeX \sqrt and extensible arrows)
+    'viewBox', 'xmlns', 'preserveAspectRatio', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
+    'stroke-linejoin', 'd', 'cx', 'cy', 'r', 'x', 'y',
+    'encoding', 'mathvariant', 'stretchy', 'fence', 'separator', 'accent', 'lspace', 'rspace', 'minsize', 'maxsize'
   ],
   FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'base', 'link', 'meta', 'applet'],
   FORBID_ATTR: [

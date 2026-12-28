@@ -4,6 +4,7 @@
  * Realtime Multiplayer, Document Parser Worker, and Analytics Engine.
  */
 
+import 'katex/dist/katex.min.css';
 import { localDB } from '../shared/db/dexie-db';
 import { getPreloadedSampleExams, findSampleExamByPin, getSampleExamByKey } from '../shared/sample-banks';
 import type { Exam, Question, StudyMode, ExamAttempt, ExamAnalyticsReport, BossConfig } from '../shared/types';
@@ -258,20 +259,24 @@ export class OmniQuizApp {
         return;
       }
 
-      // 3. Verify PIN and check rate limit against backend API
-      try {
-        const verifyRes = await fetch(`/api/rooms/${encodeURIComponent(cleanPin)}`);
-        if (verifyRes.status === 429) {
-          const data = (await verifyRes.json()) as { error?: string; retryAfter?: number };
-          const retrySec = data.retryAfter || 60;
-          lobbyView.lockForRateLimit(retrySec);
-          const errText = data.error || 'Bạn đã nhập sai mã PIN quá nhiều lần. Vui lòng thử lại sau 1 phút!';
-          themeManager.showToast(`⛔ ${errText}`);
-          alert(`⛔ ${errText}`);
-          return;
+      // 3. Verify PIN and check rate limit against backend API (only if API backend enabled)
+      const apiEnabled =
+        typeof import.meta !== 'undefined' &&
+        (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_ENABLE_ROOM_API === 'true';
+      if (apiEnabled) {
+        try {
+          const verifyRes = await fetch(`/api/rooms/${encodeURIComponent(cleanPin)}`);
+          if (verifyRes.status === 429) {
+            const data = (await verifyRes.json()) as { error?: string; retryAfter?: number };
+            const retrySec = data.retryAfter || 60;
+            lobbyView.lockForRateLimit(retrySec);
+            const errText = data.error || 'Bạn đã nhập sai mã PIN quá nhiều lần. Vui lòng thử lại sau 1 phút!';
+            lobbyView.showJoinError(`⛔ ${errText}`);
+            return;
+          }
+        } catch {
+          // Backend API unreachable or running offline: proceed with realtime or offline fallback
         }
-      } catch {
-        // Backend API unreachable or running offline: proceed with realtime or offline fallback
       }
 
       // 4. Connect to multiplayer realtime room
@@ -285,13 +290,16 @@ export class OmniQuizApp {
       });
 
       if (ok) {
-        alert(`Đã tham gia phòng thi PIN: ${cleanPin}! Đang chờ giám thị bắt đầu bài thi...`);
+        themeManager.showToast(`✅ Đã tham gia phòng thi PIN: ${cleanPin}! Đang chờ giám thị...`);
       } else {
-        themeManager.showToast('❌ Phòng thi không tồn tại hoặc mã PIN không đúng!');
-        alert('❌ Phòng thi không tồn tại hoặc mã PIN không đúng!\n(Bạn có thể thử mã PIN đề mẫu: 101201, 102202, 103203...)');
+        lobbyView.showJoinError(
+          '❌ Phòng thi không tồn tại hoặc mã PIN không đúng! Thử mã PIN đề mẫu: 109209, 103203...'
+        );
       }
     } catch (err) {
-      alert(`Không thể tham gia phòng thi: ${err instanceof Error ? err.message : String(err)}`);
+      lobbyView.showJoinError(
+        `Không thể tham gia phòng thi: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
   }
 
@@ -1348,11 +1356,46 @@ export class OmniQuizApp {
       if (e.target === summaryModal) closeModal();
     });
 
-    // Global Escape Key to close all modals and drawers
+    // Global Escape Key to close all modals and drawers, and '?' to toggle Keyboard Shortcuts modal
+    const toggleShortcutsModal = (forceShow?: boolean): void => {
+      const shortcutsModal = document.getElementById('shortcuts-modal');
+      if (!shortcutsModal) return;
+      const isOpen = shortcutsModal.style.display === 'flex';
+      const next = forceShow !== undefined ? forceShow : !isOpen;
+      shortcutsModal.style.display = next ? 'flex' : 'none';
+    };
+
+    document.getElementById('btn-tools-shortcuts')?.addEventListener('click', () => {
+      const toolsModal = document.getElementById('tools-modal');
+      if (toolsModal) toolsModal.style.display = 'none';
+      toggleShortcutsModal(true);
+    });
+    document.getElementById('btn-close-shortcuts-modal')?.addEventListener('click', () => {
+      toggleShortcutsModal(false);
+    });
+    document.getElementById('shortcuts-modal')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) toggleShortcutsModal(false);
+    });
+
     document.addEventListener('keydown', (e) => {
+      const activeEl = document.activeElement;
+      const isTyping =
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.getAttribute('contenteditable') === 'true');
+
+      if (e.key === '?' && !isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleShortcutsModal();
+        return;
+      }
+
       if (e.key === 'Escape') {
         closeModal();
         closePaletteDrawer();
+        toggleShortcutsModal(false);
         const submitModal = document.getElementById('submit-confirm-modal');
         if (submitModal) submitModal.style.display = 'none';
         const setupModal = document.getElementById('exam-setup-modal');
@@ -1530,15 +1573,9 @@ export class OmniQuizApp {
       if (lbModal) lbModal.style.display = 'none';
     });
 
-    // Sound Engine Controls (Header & Tools Center)
+    // Sound Engine Controls (Header toggle; Tools Center .btn-sound-choice handled by ThemeManager -> soundEngine)
     document.getElementById('btn-sound-toggle')?.addEventListener('click', () => {
       soundEngine.toggleSound();
-    });
-    document.getElementById('btn-sound-on')?.addEventListener('click', () => {
-      soundEngine.setSoundEnabled(true);
-    });
-    document.getElementById('btn-sound-off')?.addEventListener('click', () => {
-      soundEngine.setSoundEnabled(false);
     });
 
     // AI Vision OCR & Camera Scan Trigger

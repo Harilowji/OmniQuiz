@@ -310,7 +310,7 @@ export class AnalyticsService {
 <head>
   <meta charset="UTF-8" />
   <title>${escapeHtml(exam.title)} - Báo cáo OmniQuiz</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.0/dist/katex.min.css">
   <style>
     @page { size: A4; margin: 16mm; }
     body { font-family: 'Nunito', 'Segoe UI', Arial, sans-serif; color: #0f172a; line-height: 1.5; font-size: 11pt; }

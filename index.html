@@ -53,21 +53,17 @@
     </script>
     -->
 
-    <!-- Favicon & PWA Manifest -->
+    <!-- Favicon & PWA Manifest (manifest link auto-injected by VitePWA) -->
     <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
     <link rel="alternate icon" type="image/png" href="assets/logo.png">
     <link rel="apple-touch-icon" href="assets/logo-icon.svg">
-    <link rel="manifest" href="manifest.json">
 
     <!-- Google Fonts: Inter (Web UI), Fredoka & Nunito, JetBrains Mono -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Fredoka:wght@400;500;600;700&family=Nunito:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 
-    <!-- KaTeX Fast Math & Chemistry (mhchem) Stylesheet -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-
-    <!-- Modular Stylesheets -->
+    <!-- Modular Stylesheets (KaTeX CSS bundled locally via Vite for offline & exact version parity) -->
     <link rel="stylesheet" href="css/main.css">
     <link rel="stylesheet" href="css/themes.css">
     <link rel="stylesheet" href="css/components.css">
@@ -310,6 +306,7 @@
                                 <button type="button" class="btn-action btn-primary btn-join-room-cta" id="btn-join-room">
                                     🎯 <span id="txt-btn-join-room">Vào phòng thi</span>
                                 </button>
+                                <div class="lobby-join-error" id="lobby-join-error" role="alert" aria-live="polite" style="display: none;"></div>
 
                                 <div class="azota-quick-hub-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px;">
                                     <button type="button" class="btn-action" id="btn-azota-classes" style="min-height: 44px; font-size: 0.82rem; justify-content: flex-start;">🏫 Quản lý Lớp học &amp; Excel</button>
@@ -611,6 +608,11 @@
                 <button type="button" class="btn-modal-close-icon" id="btn-close-gallery-modal" title="Đóng" aria-label="Đóng thư viện đề mẫu">✕</button>
             </div>
 
+            <div class="gallery-search-bar">
+                <input type="search" id="gallery-search-input" class="gallery-search-input" placeholder="🔍 Tìm theo môn học, chủ đề hoặc mã PIN (VD: Toán, SAT, 103203)..." aria-label="Tìm kiếm đề thi mẫu" autocomplete="off">
+                <span class="gallery-search-count" id="gallery-search-count" aria-live="polite">9 đề thi</span>
+            </div>
+
             <div class="gallery-cards-grid" id="gallery-cards-grid">
                 <!-- 1. Toán học 50 câu -->
                 <div class="gallery-item-card" data-bank="math_50">
@@ -755,6 +757,32 @@
                         Chọn đề này ➔
                     </button>
                 </div>
+            </div>
+            <div class="gallery-empty-state" id="gallery-empty-state" style="display: none;" role="status">
+                <div class="gallery-empty-icon">🔎</div>
+                <p class="gallery-empty-text">Không tìm thấy bộ đề phù hợp với từ khóa của bạn.</p>
+                <button type="button" class="btn-action" id="btn-reset-gallery-search">Đặt lại tìm kiếm</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- KEYBOARD SHORTCUTS HELP MODAL -->
+    <div class="modal-overlay" id="shortcuts-modal" style="display: none; z-index: 99992;" role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title">
+        <div class="modal-content shortcuts-modal-card">
+            <div class="gallery-modal-header">
+                <div>
+                    <h3 class="gallery-modal-title" id="shortcuts-modal-title">⌨️ Phím Tắt Nhanh CBT</h3>
+                    <p class="gallery-modal-subtitle">Thao tác thi tốc độ cao không cần rời tay khỏi bàn phím</p>
+                </div>
+                <button type="button" class="btn-modal-close-icon" id="btn-close-shortcuts-modal" title="Đóng" aria-label="Đóng bảng phím tắt">✕</button>
+            </div>
+            <div class="shortcuts-grid">
+                <div class="shortcut-row"><span class="shortcut-keys"><kbd class="shortcut-kbd">←</kbd> / <kbd class="shortcut-kbd">→</kbd> hoặc <kbd class="shortcut-kbd">K</kbd> / <kbd class="shortcut-kbd">J</kbd></span><span>Chuyển câu trước / câu tiếp theo</span></div>
+                <div class="shortcut-row"><span class="shortcut-keys"><kbd class="shortcut-kbd">1</kbd>–<kbd class="shortcut-kbd">4</kbd> hoặc <kbd class="shortcut-kbd">A</kbd>–<kbd class="shortcut-kbd">D</kbd></span><span>Chọn nhanh đáp án A, B, C, D</span></div>
+                <div class="shortcut-row"><span class="shortcut-keys"><kbd class="shortcut-kbd">F</kbd></span><span>Gắn cờ (đánh dấu xem lại) câu hiện tại</span></div>
+                <div class="shortcut-row"><span class="shortcut-keys"><kbd class="shortcut-kbd">E</kbd></span><span>Bật / tắt chế độ loại trừ đáp án nhiễu</span></div>
+                <div class="shortcut-row"><span class="shortcut-keys"><kbd class="shortcut-kbd">?</kbd></span><span>Mở / đóng bảng phím tắt nhanh</span></div>
+                <div class="shortcut-row"><span class="shortcut-keys"><kbd class="shortcut-kbd">Esc</kbd></span><span>Đóng hộp thoại hoặc ngăn công cụ đang mở</span></div>
             </div>
         </div>
     </div>
@@ -1492,6 +1520,15 @@
                             <div class="tools-feature-text">
                                 <div class="tools-feature-name" id="txt-tools-f-history-name">Lịch sử thi & Bảng điểm</div>
                                 <div class="tools-feature-desc" id="txt-tools-f-history-desc">Xem lại điểm số, câu đúng/sai và đồng bộ đám mây</div>
+                            </div>
+                            <span class="tools-feature-arrow">→</span>
+                        </button>
+
+                        <button type="button" class="tools-feature-btn" id="btn-tools-shortcuts">
+                            <div class="tools-feature-icon">⌨️</div>
+                            <div class="tools-feature-text">
+                                <div class="tools-feature-name">Phím tắt nhanh CBT (?)</div>
+                                <div class="tools-feature-desc">Xem toàn bộ phím tắt điều hướng, chọn đáp án và gắn cờ</div>
                             </div>
                             <span class="tools-feature-arrow">→</span>
                         </button>

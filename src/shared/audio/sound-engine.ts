@@ -18,8 +18,13 @@ export class SoundEngine {
     if (typeof window === 'undefined') return;
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
-      // Default to true unless explicitly turned off
-      this.isEnabled = saved !== 'false';
+      if (saved !== null) {
+        this.isEnabled = saved !== 'false';
+      } else {
+        // Migrate legacy omniquiz_sound key if present
+        const legacy = window.localStorage.getItem('omniquiz_sound');
+        this.isEnabled = legacy !== 'false';
+      }
     } catch {
       this.isEnabled = true;
     }
@@ -81,18 +86,16 @@ export class SoundEngine {
     // 1. Top Navbar sound toggle button
     const toggleBtn = document.getElementById('btn-sound-toggle');
     if (toggleBtn) {
-      toggleBtn.innerHTML = this.isEnabled ? '🔊' : '🔇';
+      toggleBtn.textContent = this.isEnabled ? '🔊' : '🔇';
       toggleBtn.setAttribute('title', this.isEnabled ? 'Tắt âm thanh SFX' : 'Bật âm thanh SFX');
       toggleBtn.classList.toggle('active', this.isEnabled);
     }
 
-    // 2. Tools Modal sound option pills
-    const soundOnBtn = document.getElementById('btn-sound-on');
-    const soundOffBtn = document.getElementById('btn-sound-off');
-    if (soundOnBtn && soundOffBtn) {
-      soundOnBtn.classList.toggle('active', this.isEnabled);
-      soundOffBtn.classList.toggle('active', !this.isEnabled);
-    }
+    // 2. Tools Modal sound option pills (single source of truth)
+    document.querySelectorAll('.btn-sound-choice').forEach((btn) => {
+      const val = btn.getAttribute('data-sound') === 'true';
+      btn.classList.toggle('active', val === this.isEnabled);
+    });
   }
 
   /**

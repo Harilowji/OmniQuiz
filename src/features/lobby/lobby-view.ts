@@ -7,6 +7,7 @@
 import { guildCardManager } from '../gamification/guild-card';
 import { getSampleExamByKey } from '../../shared/sample-banks';
 import { soundEngine } from '../../shared/audio/sound-engine';
+import { themeManager } from '../theme/theme-manager';
 
 export interface LobbyHandlers {
   onFileSelected: (file: File) => Promise<void> | void;
@@ -190,6 +191,12 @@ export class LobbyView {
     const openGallery = () => {
       this.decorateGalleryPinBadges();
       if (modal) modal.style.display = 'flex';
+      const searchInput = document.getElementById('gallery-search-input') as HTMLInputElement | null;
+      if (searchInput) {
+        searchInput.value = '';
+        this.filterGalleryCards('');
+        setTimeout(() => searchInput.focus(), 40);
+      }
     };
 
     const closeGallery = () => {
@@ -223,6 +230,67 @@ export class LobbyView {
         });
       });
     }
+
+    this.bindGallerySearch();
+  }
+
+  private bindGallerySearch(): void {
+    const searchInput = document.getElementById('gallery-search-input') as HTMLInputElement | null;
+    const btnReset = document.getElementById('btn-reset-gallery-search');
+    if (!searchInput) return;
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    searchInput.addEventListener('input', () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        this.filterGalleryCards(searchInput.value);
+      }, 120);
+    });
+
+    btnReset?.addEventListener('click', () => {
+      searchInput.value = '';
+      this.filterGalleryCards('');
+      searchInput.focus();
+    });
+  }
+
+  public filterGalleryCards(rawQuery: string): number {
+    const galleryGrid = document.getElementById('gallery-cards-grid');
+    if (!galleryGrid) return 0;
+
+    const normalize = (s: string) =>
+      s
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+
+    const query = normalize(rawQuery);
+    const cards = Array.from(galleryGrid.querySelectorAll<HTMLElement>('.gallery-item-card'));
+    let visibleCount = 0;
+
+    cards.forEach((card) => {
+      const text = normalize(card.textContent || '');
+      const bank = normalize(card.getAttribute('data-bank') || '');
+      const matched = !query || text.includes(query) || bank.includes(query);
+      card.style.display = matched ? '' : 'none';
+      if (matched) visibleCount++;
+    });
+
+    const countEl = document.getElementById('gallery-search-count');
+    if (countEl) {
+      countEl.textContent =
+        visibleCount === cards.length
+          ? `${cards.length} đề thi`
+          : `${visibleCount}/${cards.length} đề thi`;
+    }
+
+    const emptyEl = document.getElementById('gallery-empty-state');
+    if (emptyEl) {
+      emptyEl.style.display = visibleCount === 0 ? 'flex' : 'none';
+    }
+
+    return visibleCount;
   }
 
   private decorateGalleryPinBadges(): void {
@@ -288,7 +356,32 @@ export class LobbyView {
     });
   }
 
+  public showJoinError(message: string): void {
+    const errEl = document.getElementById('lobby-join-error');
+    if (errEl) {
+      errEl.textContent = message;
+      errEl.style.display = 'block';
+      errEl.classList.remove('shake');
+      void errEl.offsetWidth;
+      errEl.classList.add('shake');
+    }
+    themeManager.showToast(message);
+  }
+
+  public clearJoinError(): void {
+    const errEl = document.getElementById('lobby-join-error');
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.style.display = 'none';
+    }
+    document.querySelectorAll<HTMLElement>('.otp-digit, #input-join-name').forEach((el) => {
+      el.removeAttribute('aria-invalid');
+      el.classList.remove('input-invalid');
+    });
+  }
+
   public fillPinInputs(pin: string): void {
+    this.clearJoinError();
     const otpInputs = Array.from(document.querySelectorAll<HTMLInputElement>('.otp-digit'));
     for (let i = 0; i < otpInputs.length; i++) {
       if (otpInputs[i]) otpInputs[i]!.value = pin.charAt(i) || '';
@@ -328,6 +421,7 @@ export class LobbyView {
     otpInputs.forEach((inp, idx) => {
       // 1. Auto-advance on input (strictly digits 0-9)
       inp.addEventListener('input', (e) => {
+        this.clearJoinError();
         const target = e.target as HTMLInputElement;
         const digitsOnly = target.value.replace(/\D/g, '');
         target.value = digitsOnly.charAt(0);
@@ -414,20 +508,31 @@ export class LobbyView {
       });
     });
 
+    inputName?.addEventListener('input', () => {
+      this.clearJoinError();
+    });
+
     // Submit handler
     btnJoin?.addEventListener('click', () => {
+      this.clearJoinError();
       const pin = getFullPin();
       const name = inputName?.value.trim() || '';
       const sbd = inputSbd?.value.trim() || undefined;
 
       if (!pin || pin.length < 4) {
-        alert('Vui lòng nhập đầy đủ mã PIN phòng thi (tối thiểu 4 đến 6 ký tự).');
+        otpInputs.forEach((inp) => {
+          inp.setAttribute('aria-invalid', 'true');
+          inp.classList.add('input-invalid');
+        });
+        this.showJoinError('⚠️ Vui lòng nhập đầy đủ mã PIN phòng thi (4–6 chữ số, VD: 109209).');
         otpInputs[0]?.focus();
         return;
       }
 
       if (!name) {
-        alert('Vui lòng nhập họ và tên thí sinh.');
+        inputName?.setAttribute('aria-invalid', 'true');
+        inputName?.classList.add('input-invalid');
+        this.showJoinError('⚠️ Vui lòng nhập họ và tên thí sinh trước khi vào phòng.');
         inputName?.focus();
         return;
       }

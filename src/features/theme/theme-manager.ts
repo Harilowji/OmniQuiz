@@ -10,6 +10,8 @@
  * - Sepia (Monokai Hacker Pro) -> monokai.webm
  */
 
+import { soundEngine } from '../../shared/audio/sound-engine';
+
 export type ThemeId = 'academic' | 'playful' | 'cyberpunk' | 'emerald' | 'minimalist' | 'sepia';
 
 export interface ThemeConfig {
@@ -413,12 +415,8 @@ class ThemeManager {
       document.querySelectorAll('.theme-choice-btn').forEach((b) => {
         b.classList.toggle('active', b.getAttribute('data-theme') === this.currentTheme);
       });
-      // Sync sound buttons
-      const isSound = localStorage.getItem('omniquiz_sound') !== 'false';
-      document.querySelectorAll('.btn-sound-choice').forEach((b) => {
-        const val = b.getAttribute('data-sound') === 'true';
-        b.classList.toggle('active', val === isSound);
-      });
+      // Sync sound buttons from unified SoundEngine state
+      soundEngine.updateSoundUi();
       toolsModal.style.display = 'flex';
     };
 
@@ -444,18 +442,14 @@ class ThemeManager {
       }
     });
 
-    // Sound toggle buttons
+    // Sound toggle buttons (unified via soundEngine)
     document.querySelectorAll('.btn-sound-choice').forEach((btn) => {
       btn.addEventListener('click', () => {
         const soundOn = btn.getAttribute('data-sound') === 'true';
-        try {
-          localStorage.setItem('omniquiz_sound', String(soundOn));
-        } catch {
-          // ignore
+        soundEngine.setSoundEnabled(soundOn);
+        if (soundOn) {
+          soundEngine.playClick();
         }
-        document.querySelectorAll('.btn-sound-choice').forEach((b) => {
-          b.classList.toggle('active', b === btn);
-        });
         this.showToast(soundOn ? '🔊 Đã bật âm thanh hiệu ứng' : '🔇 Đã tắt âm thanh hiệu ứng');
       });
     });
