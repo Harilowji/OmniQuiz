@@ -132,6 +132,50 @@
   color: var(--warning-text);
 }
 
+.filter-pill.pill-dup:not(.active) {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+.smart-review-dup-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--r-sm);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-color);
+  color: var(--heading-color);
+  font-size: 0.86rem;
+}
+
+.card-is-duplicate {
+  border-color: var(--warning-border) !important;
+  border-style: dashed;
+}
+
+.badge-dup-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  color: var(--warning-text);
+}
+
+.badge-dup-kept-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-color);
+  color: var(--primary-color);
+}
+
 .sr-quick-key-panel {
   padding: 12px 14px;
   border-radius: var(--r-sm);

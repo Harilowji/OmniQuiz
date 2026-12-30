@@ -5,7 +5,13 @@
 
 import type { Exam, ExamAttempt, StudyMode } from '../../shared/types';
 import { localDB } from '../../shared/db/dexie-db';
-import { computeFeScore10, FE_PASS_THRESHOLD, isQuestionAnswered, isQuestionCorrect } from '../analytics/analytics-service';
+import {
+  analyticsService,
+  computeFeScore10,
+  FE_PASS_THRESHOLD,
+  isQuestionAnswered,
+  isQuestionCorrect,
+} from '../analytics/analytics-service';
 
 export type ExamState = 'IDLE' | 'CONFIGURING' | 'RUNNING' | 'PAUSED' | 'SUBMITTED';
 
@@ -282,6 +288,14 @@ export class ExamStateMachine {
       console.warn('[Submit LocalDB Save Warning]:', err);
     }
 
+    try {
+      await analyticsService.recordAttemptMastery(this.currentExam, finalized);
+    } catch (err) {
+      if (!(err instanceof Error && err.name === 'MissingAPIError')) {
+        console.warn('[Submit Mastery Update Warning]:', err);
+      }
+    }
+
     this.callbacks?.onStateChange(this.state);
     this.callbacks?.onExamSubmitted(finalized);
 
@@ -311,6 +325,14 @@ export class ExamStateMachine {
       await localDB.saveAttempt(finalized);
     } catch (err) {
       console.warn('[Recovery LocalDB Save Warning]:', err);
+    }
+
+    try {
+      await analyticsService.recordAttemptMastery(this.currentExam, finalized);
+    } catch (err) {
+      if (!(err instanceof Error && err.name === 'MissingAPIError')) {
+        console.warn('[Recovery Mastery Update Warning]:', err);
+      }
     }
 
     try {

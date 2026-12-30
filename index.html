@@ -129,8 +129,8 @@
 
             <div class="fe-dropzone-actions">
               <label class="btn-action btn-primary btn-lg">
-                📁 Chọn file đề từ máy
-                <input type="file" id="file-input" accept=".docx,.pdf,.txt,.csv,.tsv,.json" style="display: none;">
+                📁 Chọn 1 hoặc nhiều file đề
+                <input type="file" id="file-input" multiple accept=".docx,.pdf,.txt,.csv,.tsv,.json" style="display: none;">
               </label>
               <button type="button" class="btn-action btn-lg" id="btn-open-paste-modal">
                 📋 Dán đề nhanh (Quizlet / Text)
@@ -163,9 +163,9 @@
               </div>
               <div class="fe-library-toolbar">
                 <input type="search" id="library-search-input" class="fe-search-input" placeholder="Tìm đề hoặc mã môn (PRF192, DBI202)..." aria-label="Tìm bộ đề trong thư viện" autocomplete="off">
-                <button type="button" class="btn-action btn-sm" id="btn-backup-export" title="Xuất toàn bộ thư viện ra JSON">⬇ Backup</button>
-                <label class="btn-action btn-sm" title="Khôi phục từ file JSON backup">
-                  ⬆ Import
+                <button type="button" class="btn-action btn-sm" id="btn-backup-export" title="Xuất toàn bộ thư viện, lịch sử & tiến độ thuộc bài ra JSON">💾 Sao lưu thư viện (.json)</button>
+                <label class="btn-action btn-sm" title="Khôi phục toàn bộ thư viện từ file JSON backup">
+                  📂 Khôi phục backup
                   <input type="file" id="backup-import-input" accept=".json" style="display: none;">
                 </label>
               </div>

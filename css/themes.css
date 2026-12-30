@@ -49,6 +49,13 @@ body.theme-dark {
   --code-border: #263652;
   --code-text: #e2e8f0;
   --code-lineno: #64748b;
+  --tok-keyword: #c084fc;
+  --tok-type: #38bdf8;
+  --tok-string: #4ade80;
+  --tok-number: #fb923c;
+  --tok-comment: #94a3b8;
+  --tok-preprocessor: #f472b6;
+  --tok-sql-clause: #60a5fa;
   --focus-ring: 0 0 0 3px rgba(56, 189, 248, 0.38);
 }
 
@@ -78,11 +85,18 @@ body.theme-light {
   --warning-bg: #fffbeb;
   --warning-border: #d97706;
   --warning-text: #92400e;
-  --code-bg: #0f172a;
-  --code-header-bg: #1e293b;
-  --code-border: #334155;
-  --code-text: #f1f5f9;
-  --code-lineno: #94a3b8;
+  --code-bg: #f8fafc;
+  --code-header-bg: #e9eff6;
+  --code-border: #cbd5e1;
+  --code-text: #0f172a;
+  --code-lineno: #475569;
+  --tok-keyword: #7e22ce;
+  --tok-type: #0369a1;
+  --tok-string: #15803d;
+  --tok-number: #b45309;
+  --tok-comment: #475569;
+  --tok-preprocessor: #be185d;
+  --tok-sql-clause: #1d4ed8;
   --focus-ring: 0 0 0 3px rgba(3, 105, 161, 0.3);
 }
 
@@ -117,6 +131,13 @@ body.theme-sepia {
   --code-border: #4a3f34;
   --code-text: #f5ecdf;
   --code-lineno: #a69885;
+  --tok-keyword: #ddb6f2;
+  --tok-type: #7dd3fc;
+  --tok-string: #86efac;
+  --tok-number: #fdba74;
+  --tok-comment: #b5a898;
+  --tok-preprocessor: #f9a8d4;
+  --tok-sql-clause: #93c5fd;
   --focus-ring: 0 0 0 3px rgba(154, 74, 24, 0.32);
 }
 

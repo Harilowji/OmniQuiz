@@ -1,6 +1,6 @@
 {
   "name": "omniquiz-fe",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "OmniQuiz FE - Công cụ web local-first siêu gọn giúp sinh viên ĐH FPT upload file đề trắc nghiệm có đáp án để tự động parse, luyện tập và thi thử chuẩn phong cách FE (EOS Client).",
   "main": "src/app/main.ts",
   "scripts": {

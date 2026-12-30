@@ -12,6 +12,7 @@ import { questionNavigator } from '../features/exam-engine/question-navigator';
 import { sliceOrSampleExam } from '../features/exam-engine/exam-shuffle';
 import {
   analyticsService,
+  createExamWrongQuestionsSession,
   createFlaggedQuestionsRetryExam,
   createWrongQuestionsRetryExam,
   FE_PASS_THRESHOLD,
@@ -62,8 +63,11 @@ export class OmniQuizApp {
 
   private initLobby(): void {
     lobbyView.init({
+      onFilesSelected: async (files: File[]) => {
+        await this.handleFileUpload(files);
+      },
       onFileSelected: async (file: File) => {
-        await this.handleFileUpload(file);
+        await this.handleFileUpload([file]);
       },
       onPasteTextSubmitted: async (rawText, title, courseCode) => {
         await this.handlePasteText(rawText, title, courseCode);
@@ -73,6 +77,16 @@ export class OmniQuizApp {
       },
       onOpenExam: (exam: Exam) => {
         this.openExamSetupModal(exam);
+      },
+      onReviewWrongQuestions: (exam: Exam, wrongQuestionIds: string[]) => {
+        const retryExam = createExamWrongQuestionsSession(exam, wrongQuestionIds);
+        if (retryExam) {
+          this.currentMode = 'practice';
+          themeManager.showToast(
+            `🎯 Ôn tập ${retryExam.questions.length} câu sai — trả lời đúng 2 lần liên tiếp để tự gỡ!`
+          );
+          void this.loadExam(retryExam);
+        }
       },
       onEditExam: async (exam: Exam) => {
         const { questionStudio } = await import('../features/editor/question-studio');
@@ -107,7 +121,10 @@ export class OmniQuizApp {
     }
   }
 
-  public async handleFileUpload(file: File): Promise<void> {
+  public async handleFileUpload(fileOrFiles: File | File[]): Promise<void> {
+    const files = Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles];
+    if (files.length === 0) return;
+
     const loadingModal = document.getElementById('loading-modal');
     const loadingStep = document.getElementById('loading-modal-step');
     const loadingBar = document.getElementById('loading-progress-bar');
@@ -117,16 +134,33 @@ export class OmniQuizApp {
       if (loadingModal) loadingModal.style.display = 'flex';
       if (loadingBar) loadingBar.style.width = '10%';
       if (loadingNum) loadingNum.textContent = '10%';
-      if (loadingStep) loadingStep.textContent = `Đang đọc tệp ${file.name}...`;
+      if (loadingStep) {
+        loadingStep.textContent =
+          files.length > 1
+            ? `Đang đọc song song ${files.length} tệp đề thi...`
+            : `Đang đọc tệp ${files[0]!.name}...`;
+      }
 
       const { documentParserService } = await import('../features/parser/document-parser');
-      const report = await documentParserService.parseFileWithReport(file, undefined, (pct, status) => {
-        if (loadingStep) loadingStep.textContent = status;
-        if (loadingBar) loadingBar.style.width = `${pct}%`;
-        if (loadingNum) loadingNum.textContent = `${pct}%`;
-      });
+      const report = await documentParserService.parseMultipleFilesWithReport(
+        files,
+        undefined,
+        (pct, status) => {
+          if (loadingStep) loadingStep.textContent = status;
+          if (loadingBar) loadingBar.style.width = `${pct}%`;
+          if (loadingNum) loadingNum.textContent = `${pct}%`;
+        }
+      );
 
       if (loadingModal) loadingModal.style.display = 'none';
+
+      if (files.length > 1) {
+        themeManager.showToast(
+          `📚 Đã gộp ${files.length} file (${report.exam.questions.length} câu${
+            report.duplicateCount ? `, ${report.duplicateCount} câu trùng` : ''
+          })`
+        );
+      }
 
       const { smartReviewEditor } = await import('../features/parser/smart-review-editor');
       smartReviewEditor.open(report, async (verifiedExam) => {

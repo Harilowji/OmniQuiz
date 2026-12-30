@@ -708,3 +708,37 @@
     padding: 18px 16px;
   }
 }
+
+/* IDE SYNTAX HIGHLIGHTING TOKENS (WCAG AA >= 4.5:1 across Dark, Light, Sepia) */
+.quiz-code-block .tok-keyword {
+  color: var(--tok-keyword);
+  font-weight: 600;
+}
+
+.quiz-code-block .tok-type {
+  color: var(--tok-type);
+  font-weight: 600;
+}
+
+.quiz-code-block .tok-string {
+  color: var(--tok-string);
+}
+
+.quiz-code-block .tok-number {
+  color: var(--tok-number);
+}
+
+.quiz-code-block .tok-comment {
+  color: var(--tok-comment);
+  font-style: italic;
+}
+
+.quiz-code-block .tok-preprocessor {
+  color: var(--tok-preprocessor);
+  font-weight: 600;
+}
+
+.quiz-code-block .tok-sql-clause {
+  color: var(--tok-sql-clause);
+  font-weight: 700;
+}

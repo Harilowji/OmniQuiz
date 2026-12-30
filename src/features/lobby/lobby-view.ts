@@ -1,22 +1,31 @@
 /**
  * src/features/lobby/lobby-view.ts
  * Minimalist Academic FPT FE Lobby:
- * - Zone 1: File dropzone (.docx, .pdf, .txt, .csv, .tsv, .json) + Quick Paste (Quizlet / Text) + FPT FE Sample Buttons
- * - Zone 2: Local IndexedDB (Dexie) Exam Library with search, FPT course-code filter pills, editable course tag, best score badge, Play / Edit / Export JSON / Delete
+ * - Zone 1: Multi-file dropzone (.docx, .pdf, .txt, .csv, .tsv, .json) + Quick Paste (Quizlet / Text) + FPT FE Sample Buttons
+ * - Zone 2: Local IndexedDB (Dexie) Exam Library with search, FPT course-code filter pills,
+ *           Mastery % progress bar ("Đã thuộc X/N câu"), 1-click "Ôn N câu sai",
+ *           Play / Edit / Export (.TXT, Quizlet TSV, JSON) / Delete, and Full Library Backup & Restore.
  */
 
 import type { Exam } from '../../shared/types';
 import { localDB } from '../../shared/db/dexie-db';
-import { analyticsService, FE_PASS_THRESHOLD } from '../analytics/analytics-service';
+import {
+  analyticsService,
+  exportExamToQuizletTsv,
+  exportExamToTxt,
+  FE_PASS_THRESHOLD,
+} from '../analytics/analytics-service';
 import { FPT_COURSE_CODES } from '../../shared/sample-banks';
 import { escapeHtml } from '../../shared/security/sanitizer';
 import { themeManager } from '../theme/theme-manager';
 
 export interface LobbyHandlers {
-  onFileSelected: (file: File) => Promise<void> | void;
+  onFilesSelected?: (files: File[]) => Promise<void> | void;
+  onFileSelected?: (file: File) => Promise<void> | void;
   onPasteTextSubmitted: (rawText: string, title: string, courseCode?: string) => Promise<void> | void;
   onSampleSelected: (sampleKey: string) => Promise<void> | void;
   onOpenExam: (exam: Exam) => Promise<void> | void;
+  onReviewWrongQuestions?: (exam: Exam, wrongQuestionIds: string[]) => Promise<void> | void;
   onEditExam: (exam: Exam) => Promise<void> | void;
   onOpenStudioNew: () => Promise<void> | void;
 }
@@ -51,7 +60,7 @@ export class LobbyView {
   }
 
   /**
-   * Renders the local Dexie exam library with course filters and best FE scores
+   * Renders the local Dexie exam library with course filters, Mastery %, Wrong-Question Review, and Exports
    */
   public async renderLibrary(): Promise<void> {
     const grid = document.getElementById('library-exams-grid');
@@ -59,13 +68,14 @@ export class LobbyView {
     const countEl = document.getElementById('library-total-count');
     if (!grid) return;
 
-    const [exams, statsMap] = await Promise.all([
-      localDB.getAllExams(),
-      analyticsService.getExamScoreStatsMap(),
-    ]);
-
+    const exams = await localDB.getAllExams();
     // Filter out ephemeral retry exams from cluttering library unless saved
     const libraryExams = exams.filter((e) => e.sourceType !== 'retry');
+
+    const [statsMap, masteryMap] = await Promise.all([
+      analyticsService.getExamScoreStatsMap(),
+      analyticsService.getExamMasteryStatsMap(libraryExams),
+    ]);
 
     // Dynamic course pills
     if (pillsWrap) {
@@ -124,7 +134,7 @@ export class LobbyView {
           <h4>${libraryExams.length === 0 ? 'Chưa có bộ đề nào trong máy' : 'Không tìm thấy bộ đề phù hợp'}</h4>
           <p>${
             libraryExams.length === 0
-              ? 'Kéo thả file DOCX/PDF/TXT/CSV vào khung phía trên hoặc mở đề mẫu PRF192 để bắt đầu.'
+              ? 'Kéo thả 1 hoặc nhiều file DOCX/PDF/TXT/CSV vào khung phía trên hoặc mở đề mẫu PRF192 để bắt đầu.'
               : 'Thử đổi từ khóa tìm kiếm hoặc chọn bộ lọc "Tất cả".'
           }</p>
         </div>
@@ -136,6 +146,15 @@ export class LobbyView {
       .map((exam) => {
         const code = exam.courseCode || exam.subject || 'FE';
         const stats = statsMap.get(exam.id);
+        const mastery = masteryMap.get(exam.id) || {
+          examId: exam.id,
+          totalQuestions: exam.questions.length,
+          masteredCount: 0,
+          masteryPercent: 0,
+          wrongQuestionIds: [],
+          wrongCount: 0,
+        };
+
         const scoreBadge = stats
           ? `<span class="lib-score-badge ${stats.bestScore10 >= FE_PASS_THRESHOLD ? 'score-pass' : 'score-fail'}" title="Điểm cao nhất (${stats.attemptCount} lượt)">
               Cao nhất: ${stats.bestScore10.toFixed(2)}/10
@@ -148,6 +167,13 @@ export class LobbyView {
         const warnTag =
           missingCount > 0
             ? `<span class="lib-warn-badge" title="${missingCount} câu thiếu đáp án">⚠ ${missingCount} thiếu ĐA</span>`
+            : '';
+
+        const wrongBtnHtml =
+          mastery.wrongCount > 0
+            ? `<button type="button" class="btn-action btn-sm btn-review-wrong" data-action="review-wrong" data-id="${escapeHtml(exam.id)}" title="Luyện ngay các câu sai (đúng 2 lần liên tiếp để tự động gỡ)">
+                🎯 Ôn ${mastery.wrongCount} câu sai
+              </button>`
             : '';
 
         return `
@@ -163,14 +189,36 @@ export class LobbyView {
               </div>
             </div>
             <h4 class="lib-card-title" title="${escapeHtml(exam.title)}">${escapeHtml(exam.title)}</h4>
+            <div class="lib-mastery-block" aria-label="Tiến độ thuộc bài">
+              <div class="lib-mastery-header">
+                <span class="lib-mastery-label">Đã thuộc <strong>${mastery.masteredCount}/${mastery.totalQuestions}</strong> câu (${mastery.masteryPercent}%)</span>
+                ${
+                  mastery.wrongCount > 0
+                    ? `<span class="lib-mastery-wrong-pill">${mastery.wrongCount} cần ôn</span>`
+                    : mastery.masteryPercent === 100
+                      ? `<span class="lib-mastery-done-pill">✓ Hoàn hảo</span>`
+                      : ''
+                }
+              </div>
+              <div class="lib-mastery-track">
+                <div class="lib-mastery-fill" style="width: ${mastery.masteryPercent}%;"></div>
+              </div>
+            </div>
             <div class="lib-card-actions">
               <button type="button" class="btn-action btn-primary btn-sm" data-action="play" data-id="${escapeHtml(exam.id)}">
                 ▶ Vào ôn/thi
               </button>
+              ${wrongBtnHtml}
               <button type="button" class="btn-action btn-sm" data-action="edit" data-id="${escapeHtml(exam.id)}" title="Sửa câu hỏi & đáp án">
-                ✏️ Sửa đề
+                ✏️ Sửa
               </button>
-              <button type="button" class="btn-action btn-sm" data-action="export" data-id="${escapeHtml(exam.id)}" title="Xuất file JSON backup">
+              <button type="button" class="btn-action btn-sm" data-action="export-txt" data-id="${escapeHtml(exam.id)}" title="Xuất file .TXT chuẩn OmniQuiz để chia sẻ">
+                ⬇ .TXT
+              </button>
+              <button type="button" class="btn-action btn-sm" data-action="export-tsv" data-id="${escapeHtml(exam.id)}" title="Xuất file Quizlet TSV (Tab-separated)">
+                ⬇ Quizlet TSV
+              </button>
+              <button type="button" class="btn-action btn-sm" data-action="export" data-id="${escapeHtml(exam.id)}" title="Xuất file JSON backup đề này">
                 ⬇ JSON
               </button>
               <button type="button" class="btn-action btn-sm btn-ghost-danger" data-action="delete" data-id="${escapeHtml(exam.id)}" title="Xóa bộ đề khỏi máy">
@@ -193,10 +241,34 @@ export class LobbyView {
 
         if (action === 'play') {
           await this.handlers?.onOpenExam(target);
+        } else if (action === 'review-wrong') {
+          const mastery = masteryMap.get(target.id);
+          if (mastery && mastery.wrongQuestionIds.length > 0) {
+            await this.handlers?.onReviewWrongQuestions?.(target, mastery.wrongQuestionIds);
+          }
         } else if (action === 'edit') {
           await this.handlers?.onEditExam(target);
         } else if (action === 'export') {
-          this.exportExamJson(target);
+          this.exportExamFile(
+            JSON.stringify(target, null, 2),
+            `${this.safeFileBase(target)}.json`,
+            'application/json',
+            '⬇ Đã xuất file JSON backup!'
+          );
+        } else if (action === 'export-txt') {
+          this.exportExamFile(
+            exportExamToTxt(target),
+            `${this.safeFileBase(target)}.txt`,
+            'text/plain;charset=utf-8',
+            '⬇ Đã xuất file .TXT để chia sẻ!'
+          );
+        } else if (action === 'export-tsv') {
+          this.exportExamFile(
+            exportExamToQuizletTsv(target),
+            `${this.safeFileBase(target)}_quizlet.tsv`,
+            'text/tab-separated-values;charset=utf-8',
+            '⬇ Đã xuất file Quizlet TSV!'
+          );
         } else if (action === 'delete') {
           const ok = window.confirm(`Xóa bộ đề "${target.title}" khỏi bộ nhớ máy?`);
           if (ok) {
@@ -223,17 +295,31 @@ export class LobbyView {
     });
   }
 
-  private exportExamJson(exam: Exam): void {
-    const blob = new Blob([JSON.stringify(exam, null, 2)], { type: 'application/json' });
+  private safeFileBase(exam: Exam): string {
+    return `${exam.courseCode || 'FE'}_${exam.title.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 42)}`;
+  }
+
+  private exportExamFile(content: string, filename: string, mimeType: string, toastMsg: string): void {
+    const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${(exam.courseCode || 'FE')}_${exam.title.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40)}.json`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    themeManager.showToast('⬇ Đã xuất file JSON backup!');
+    themeManager.showToast(toastMsg);
+  }
+
+  private emitFiles(fileList: FileList | null | undefined): void {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    if (this.handlers?.onFilesSelected) {
+      void this.handlers.onFilesSelected(files);
+    } else if (files[0] && this.handlers?.onFileSelected) {
+      void this.handlers.onFileSelected(files[0]);
+    }
   }
 
   private bindDropzone(): void {
@@ -257,10 +343,7 @@ export class LobbyView {
     });
 
     dropzone.addEventListener('drop', (e) => {
-      const file = e.dataTransfer?.files?.[0];
-      if (file) {
-        void this.handlers?.onFileSelected(file);
-      }
+      this.emitFiles(e.dataTransfer?.files);
     });
   }
 
@@ -269,10 +352,7 @@ export class LobbyView {
     if (!fileInput) return;
 
     fileInput.addEventListener('change', () => {
-      const file = fileInput.files?.[0];
-      if (file) {
-        void this.handlers?.onFileSelected(file);
-      }
+      this.emitFiles(fileInput.files);
       fileInput.value = '';
     });
   }

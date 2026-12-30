@@ -1566,3 +1566,187 @@ function parseSingleQuestionChunk(
     rawText: chunk.trim(),
   };
 }
+
+export interface DuplicateQuestionGroup {
+  key: string;
+  keepIndex: number; // 0-based index in input questions array
+  memberIndices: number[]; // all 0-based indices belonging to this duplicate cluster
+  duplicateIndices: number[]; // 0-based indices that would be removed
+}
+
+export interface DuplicateAnalysisResult {
+  groups: DuplicateQuestionGroup[];
+  duplicateIndices: Set<number>;
+  keptDuplicateOriginals: Set<number>;
+  duplicateCount: number;
+}
+
+export interface DeduplicateQuestionsResult {
+  questions: Question[];
+  removedCount: number;
+  duplicateGroups: Array<{ kept: Question; removed: Question[] }>;
+}
+
+/**
+ * Normalizes a question's stem (and embedded code snippet if separate) for smart duplicate detection:
+ * - Strips leading question numbering ("Câu 12:", "Q45.", "Question 3)", "12.")
+ * - Lowercases, removes extraneous punctuation, and collapses whitespace
+ * - Preserves differentiation for generic prompts like "What is the output?" when code/options differ
+ */
+export function normalizeQuestionTextForDedup(
+  input: string | Pick<Question, 'text' | 'codeSnippet' | 'options'>
+): string {
+  const rawText = typeof input === 'string' ? input : input.text || '';
+  const codeSnippet = typeof input === 'string' ? undefined : input.codeSnippet?.code;
+  const options = typeof input === 'string' ? undefined : input.options;
+
+  const stripped = rawText
+    .replace(
+      /^\s*(?:(?:câu\s*hỏi|câu|question|bài|q)\s*\d+\s*[:.\-\/)>]*|\[\s*\d+\s*\]\s*|\d+\s*[:.\-\/)>]+)\s*/i,
+      ''
+    )
+    .trim();
+
+  const withCode =
+    codeSnippet && !stripped.includes(codeSnippet.trim()) ? `${stripped}\n${codeSnippet.trim()}` : stripped;
+
+  const normalized = withCode
+    .toLowerCase()
+    .replace(/[.,;:?!'"`~…–—\-()[\]{}]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Guard: if stem is a generic prompt without distinct code snippet (e.g., "What is the output?"),
+  // append normalized options so two distinct questions sharing the same generic stem aren't conflated.
+  const isGenericStem =
+    !codeSnippet &&
+    normalized.length < 45 &&
+    /^(?:what is the output|choose the correct|select the correct|which of the following is true|find the output|kết quả là gì|chọn đáp án đúng)/.test(
+      normalized
+    );
+
+  if (isGenericStem && Array.isArray(options) && options.length > 0) {
+    const optSig = options
+      .map((o) =>
+        o
+          .toLowerCase()
+          .replace(/[.,;:?!'"`~…–—\-()[\]{}]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+      )
+      .sort()
+      .join('|');
+    return `${normalized}::${optSig}`;
+  }
+
+  return normalized;
+}
+
+/**
+ * Scores a Question's completeness so deduplication always keeps the richest copy:
+ * prioritizes explicit correct answer > explanation > embedded image/code > more options > richer text.
+ */
+export function scoreQuestionCompleteness(q: Question): number {
+  let score = 0;
+  const hasAns =
+    q.type === 'short_answer'
+      ? Boolean(q.shortAnswerKey?.trim())
+      : Array.isArray(q.correctAnswer) && q.correctAnswer.length > 0;
+  if (hasAns) score += 100;
+  if (q.explanation && q.explanation.trim().length > 0) score += 25;
+  if (q.imageUrl || q.mediaUrl) score += 15;
+  if (q.codeSnippet?.code || /```[\s\S]+```/.test(q.text)) score += 15;
+  score += Math.min(q.options?.length || 0, 6) * 2;
+  score += Math.min(Math.floor(((q.text?.length || 0) + (q.options?.join('').length || 0)) / 60), 10);
+  return score;
+}
+
+/**
+ * Identifies duplicate clusters across a question list without mutating the input array.
+ */
+export function findDuplicateQuestionGroups(questions: Question[]): DuplicateAnalysisResult {
+  const buckets = new Map<string, number[]>();
+
+  questions.forEach((q, idx) => {
+    const key = normalizeQuestionTextForDedup(q);
+    if (!key) return;
+    const list = buckets.get(key);
+    if (list) list.push(idx);
+    else buckets.set(key, [idx]);
+  });
+
+  const groups: DuplicateQuestionGroup[] = [];
+  const duplicateIndices = new Set<number>();
+  const keptDuplicateOriginals = new Set<number>();
+
+  for (const [key, memberIndices] of buckets.entries()) {
+    if (memberIndices.length < 2) continue;
+
+    // Pick best copy by completeness score (earliest wins on tie)
+    let keepIndex = memberIndices[0]!;
+    let bestScore = scoreQuestionCompleteness(questions[keepIndex]!);
+
+    for (let i = 1; i < memberIndices.length; i++) {
+      const candidateIdx = memberIndices[i]!;
+      const candidateScore = scoreQuestionCompleteness(questions[candidateIdx]!);
+      if (candidateScore > bestScore) {
+        bestScore = candidateScore;
+        keepIndex = candidateIdx;
+      }
+    }
+
+    const dupList = memberIndices.filter((idx) => idx !== keepIndex);
+    keptDuplicateOriginals.add(keepIndex);
+    dupList.forEach((idx) => duplicateIndices.add(idx));
+
+    groups.push({
+      key,
+      keepIndex,
+      memberIndices,
+      duplicateIndices: dupList,
+    });
+  }
+
+  return {
+    groups,
+    duplicateIndices,
+    keptDuplicateOriginals,
+    duplicateCount: duplicateIndices.size,
+  };
+}
+
+/**
+ * Deduplicates a question array, keeping the most complete version of every duplicated question
+ * (preferring explicit answer > explanation > media/code) and re-indexing 1..N cleanly.
+ */
+export function deduplicateQuestions(questions: Question[]): DeduplicateQuestionsResult {
+  const analysis = findDuplicateQuestionGroups(questions);
+  if (analysis.duplicateCount === 0) {
+    return {
+      questions: questions.map((q, idx) => ({ ...structuredClone(q), index: idx + 1 })),
+      removedCount: 0,
+      duplicateGroups: [],
+    };
+  }
+
+  const keptQuestions: Question[] = [];
+  questions.forEach((q, idx) => {
+    if (!analysis.duplicateIndices.has(idx)) {
+      keptQuestions.push({
+        ...structuredClone(q),
+        index: keptQuestions.length + 1,
+      });
+    }
+  });
+
+  const duplicateGroups = analysis.groups.map((g) => ({
+    kept: structuredClone(questions[g.keepIndex]!),
+    removed: g.duplicateIndices.map((idx) => structuredClone(questions[idx]!)),
+  }));
+
+  return {
+    questions: keptQuestions,
+    removedCount: analysis.duplicateCount,
+    duplicateGroups,
+  };
+}

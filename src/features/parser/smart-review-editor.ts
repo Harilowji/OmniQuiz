@@ -10,6 +10,7 @@
 
 import type { Exam, Question, ParserWarning } from '../../shared/types';
 import type { ParseExamReportResult } from './document-parser';
+import { deduplicateQuestions, findDuplicateQuestionGroups } from './document-parser';
 import { parseQuickAnswerKey } from '../editor/question-studio';
 import { detectFptCourseCode, FPT_COURSE_CODES } from '../../shared/sample-banks';
 import { KaTeXRenderer } from '../../shared/renderers/katex';
@@ -17,7 +18,7 @@ import { CodeRenderer } from '../../shared/renderers/code';
 import { escapeHtml, sanitizeHtml, sanitizeSafeUrl } from '../../shared/security/sanitizer';
 import { themeManager } from '../theme/theme-manager';
 
-type FilterType = 'all' | 'missing_answer' | 'multi_select' | 'code_or_math';
+type FilterType = 'all' | 'missing_answer' | 'duplicates' | 'multi_select' | 'code_or_math';
 
 export class SmartReviewEditor {
   private modalEl: HTMLElement | null = null;
@@ -107,11 +108,17 @@ export class SmartReviewEditor {
     const missingAnsQuestions = allQuestions.filter((q) =>
       q.type === 'short_answer' ? !q.shortAnswerKey?.trim() : !q.correctAnswer || q.correctAnswer.length === 0
     );
+    const dupAnalysis = findDuplicateQuestionGroups(allQuestions);
+    const duplicateCount = dupAnalysis.duplicateCount;
+    const duplicateClusterQuestions = allQuestions.filter(
+      (_q, idx) => dupAnalysis.duplicateIndices.has(idx) || dupAnalysis.keptDuplicateOriginals.has(idx)
+    );
     const multiSelectQuestions = allQuestions.filter((q) => this.isMultiSelect(q));
     const codeMathQuestions = allQuestions.filter((q) => this.hasCodeOrMath(q));
 
     let visibleQuestions = allQuestions;
     if (this.activeFilter === 'missing_answer') visibleQuestions = missingAnsQuestions;
+    else if (this.activeFilter === 'duplicates') visibleQuestions = duplicateClusterQuestions;
     else if (this.activeFilter === 'multi_select') visibleQuestions = multiSelectQuestions;
     else if (this.activeFilter === 'code_or_math') visibleQuestions = codeMathQuestions;
 
@@ -162,6 +169,24 @@ export class SmartReviewEditor {
         `
         }
 
+        ${
+          duplicateCount > 0
+            ? `
+          <div class="smart-review-dup-banner">
+            <div class="alert-banner-text">
+              <span class="alert-icon">🔁</span>
+              <span>Phát hiện <strong>${duplicateCount} câu trùng lặp</strong> (đã tự động ưu tiên giữ lại bản có đáp án/giải thích đầy đủ hơn).</span>
+            </div>
+            <div class="alert-banner-actions">
+              <button type="button" class="btn-action btn-sm btn-primary" id="btn-deduplicate-all">
+                🧹 Xóa toàn bộ câu trùng (${duplicateCount})
+              </button>
+            </div>
+          </div>
+        `
+            : ''
+        }
+
         <!-- Quick Filter Bar -->
         <div class="sr-filter-toolbar" role="tablist" aria-label="Bộ lọc câu hỏi rà soát">
           <button type="button" role="tab" class="filter-pill ${this.activeFilter === 'all' ? 'active' : ''}" data-filter="all">
@@ -169,6 +194,9 @@ export class SmartReviewEditor {
           </button>
           <button type="button" role="tab" class="filter-pill ${this.activeFilter === 'missing_answer' ? 'active' : ''} ${missingCount > 0 ? 'pill-warn' : ''}" data-filter="missing_answer">
             Thiếu đáp án (${missingCount})
+          </button>
+          <button type="button" role="tab" class="filter-pill ${this.activeFilter === 'duplicates' ? 'active' : ''} ${duplicateCount > 0 ? 'pill-dup' : ''}" data-filter="duplicates">
+            Trùng lặp (${duplicateCount})
           </button>
           <button type="button" role="tab" class="filter-pill ${this.activeFilter === 'multi_select' ? 'active' : ''}" data-filter="multi_select">
             Chọn nhiều (${multiSelectQuestions.length})
@@ -205,7 +233,17 @@ export class SmartReviewEditor {
             ${
               visibleQuestions.length === 0
                 ? `<div class="empty-filter-state">Không có câu hỏi nào khớp với bộ lọc hiện tại.</div>`
-                : visibleQuestions.map((q) => this.renderQuestionCard(q)).join('')
+                : visibleQuestions
+                    .map((q) => {
+                      const arrIdx = allQuestions.indexOf(q);
+                      const dupState = dupAnalysis.duplicateIndices.has(arrIdx)
+                        ? 'duplicate'
+                        : dupAnalysis.keptDuplicateOriginals.has(arrIdx)
+                          ? 'kept'
+                          : 'unique';
+                      return this.renderQuestionCard(q, dupState);
+                    })
+                    .join('')
             }
           </div>
         </div>
@@ -263,7 +301,7 @@ export class SmartReviewEditor {
       .join('');
   }
 
-  private renderQuestionCard(q: Question): string {
+  private renderQuestionCard(q: Question, dupState: 'unique' | 'kept' | 'duplicate' = 'unique'): string {
     const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
     const hasAnswer =
       q.type === 'short_answer' ? !!q.shortAnswerKey?.trim() : q.correctAnswer && q.correctAnswer.length > 0;
@@ -271,12 +309,19 @@ export class SmartReviewEditor {
     const safeImgSrc = sanitizeSafeUrl(q.mediaUrl || q.imageUrl || '');
 
     return `
-      <div class="review-question-card ${!hasAnswer ? 'card-has-error' : ''} ${this.activeCardIndex === q.index ? 'active-inspected' : ''}"
+      <div class="review-question-card ${!hasAnswer ? 'card-has-error' : ''} ${dupState === 'duplicate' ? 'card-is-duplicate' : ''} ${this.activeCardIndex === q.index ? 'active-inspected' : ''}"
            id="review-card-${q.index}" data-q-index="${q.index}" tabindex="0">
         <div class="review-card-header">
           <div class="review-card-index-pill">
             <span>Câu ${q.index}</span>
             <span class="badge-type-pill">${isMulti ? 'Chọn nhiều' : 'Chọn 1'}</span>
+            ${
+              dupState === 'duplicate'
+                ? `<span class="badge-dup-pill">🔁 Trùng lặp</span>`
+                : dupState === 'kept'
+                  ? `<span class="badge-dup-kept-pill">★ Bản giữ lại</span>`
+                  : ''
+            }
             ${
               !hasAnswer
                 ? `<span class="badge-error-pill">⚠ Thiếu đáp án</span>`
@@ -396,6 +441,7 @@ export class SmartReviewEditor {
     });
 
     this.modalEl.querySelector('#btn-jump-next-error')?.addEventListener('click', () => this.jumpToNextError());
+    this.modalEl.querySelector('#btn-deduplicate-all')?.addEventListener('click', () => this.removeAllDuplicates());
 
     // Inline Quick Key Panel
     const quickKeyPanel = this.modalEl.querySelector('#sr-quick-key-panel') as HTMLElement | null;
@@ -620,6 +666,23 @@ export class SmartReviewEditor {
     if (curQ.mediaUrl && !prevQ.mediaUrl) prevQ.mediaUrl = curQ.mediaUrl;
     this.currentExam.questions.splice(curIdx, 1);
     this.render();
+  }
+
+  public removeAllDuplicates(): number {
+    if (!this.currentExam) return 0;
+    const result = deduplicateQuestions(this.currentExam.questions);
+    if (result.removedCount === 0) {
+      themeManager.showToast('Không còn câu hỏi trùng lặp.');
+      return 0;
+    }
+    this.currentExam.questions = result.questions;
+    this.currentExam.totalQuestions = result.questions.length;
+    if (this.activeFilter === 'duplicates') {
+      this.activeFilter = 'all';
+    }
+    themeManager.showToast(`✓ Đã xóa ${result.removedCount} câu trùng lặp (giữ lại bản đầy đủ nhất)!`);
+    this.render();
+    return result.removedCount;
   }
 
   public deleteQuestion(questionIndex: number): void {

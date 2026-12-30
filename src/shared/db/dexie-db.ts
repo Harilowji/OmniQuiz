@@ -4,7 +4,7 @@
  */
 
 import Dexie, { type Table } from 'dexie';
-import type { Exam, ExamAttempt, FlashcardItem } from '../types';
+import type { Exam, ExamAttempt, FlashcardItem, QuestionMasteryRecord } from '../types';
 
 export interface ActiveSessionRecord {
   id: string; // key: 'current_active_session'
@@ -29,6 +29,7 @@ export class OmniQuizDatabase extends Dexie {
   flashcards!: Table<FlashcardItem, string>;
   activeSession!: Table<ActiveSessionRecord, string>;
   systemLogs!: Table<SystemLogRecord, string>;
+  questionMastery!: Table<QuestionMasteryRecord, string>;
 
   constructor() {
     super('OmniQuizPro_DB');
@@ -59,6 +60,16 @@ export class OmniQuizDatabase extends Dexie {
       profiles: null,
       pendingSyncQueue: null,
     });
+
+    // Version 5: Per-question mastery & auto-cleared wrong-question bank
+    this.version(5).stores({
+      exams: 'id, title, subject, courseCode, createdAt, updatedAt',
+      attempts: 'id, examId, mode, startedAt, submittedAt, isCompleted',
+      flashcards: 'id, questionId, dueDate, interval, easeFactor',
+      activeSession: 'id, savedAt',
+      systemLogs: 'id, type, timestamp',
+      questionMastery: 'id, examId, questionId, needsReview, mastered, lastAttemptedAt',
+    });
   }
 
   async saveExam(exam: Exam): Promise<string> {
@@ -69,6 +80,20 @@ export class OmniQuizDatabase extends Dexie {
   async deleteExam(id: string): Promise<void> {
     await this.exams.delete(id);
     await this.attempts.where('examId').equals(id).delete();
+    await this.questionMastery.where('examId').equals(id).delete();
+  }
+
+  async getQuestionMasteryByExam(examId: string): Promise<QuestionMasteryRecord[]> {
+    return this.questionMastery.where('examId').equals(examId).toArray();
+  }
+
+  async getAllQuestionMastery(): Promise<QuestionMasteryRecord[]> {
+    return this.questionMastery.toArray();
+  }
+
+  async bulkPutQuestionMastery(records: QuestionMasteryRecord[]): Promise<void> {
+    if (records.length === 0) return;
+    await this.questionMastery.bulkPut(records);
   }
 
   async getAllExams(): Promise<Exam[]> {
@@ -158,20 +183,22 @@ export class OmniQuizDatabase extends Dexie {
   }
 
   async exportBackup(): Promise<string> {
-    const [exams, attempts, flashcards] = await Promise.all([
+    const [exams, attempts, flashcards, questionMastery] = await Promise.all([
       this.exams.toArray(),
       this.attempts.toArray(),
       this.flashcards.toArray(),
+      this.questionMastery.toArray(),
     ]);
 
     return JSON.stringify(
       {
-        version: 3,
+        version: 4,
         app: 'OmniQuiz FE',
         exportedAt: new Date().toISOString(),
         exams,
         attempts,
         flashcards,
+        questionMastery,
       },
       null,
       2
@@ -212,6 +239,10 @@ export class OmniQuizDatabase extends Dexie {
       if (Array.isArray(data.flashcards)) {
         await this.flashcards.bulkPut(data.flashcards);
         count += data.flashcards.length;
+      }
+      if (Array.isArray(data.questionMastery)) {
+        await this.questionMastery.bulkPut(data.questionMastery);
+        count += data.questionMastery.length;
       }
 
       return { success: true, count };

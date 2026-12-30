@@ -3,8 +3,9 @@
 > **Công cụ web local-first siêu gọn, nhanh, chính xác cho sinh viên ĐH FPT** — tải lên file đề trắc nghiệm có sẵn đáp án (`.docx`, `.pdf`, `.txt`, `.csv`, `.tsv`, Quizlet) để tự động chuẩn hóa thành bài luyện tập cày source và thi thử chuẩn phong cách **FE / EOS Client**.
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Vercel-0ea5e9?style=flat-square&logo=vercel)](https://omni-quiz-fawn.vercel.app)
+[![Version](https://img.shields.io/badge/Release-v3.1.0-0ea5e9?style=flat-square)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178c6?style=flat-square&logo=typescript&logoColor=white)](tsconfig.json)
-[![Vitest](https://img.shields.io/badge/Vitest-53%2F53%20Passing-22c55e?style=flat-square&logo=vitest&logoColor=white)](tests/unit/fe-parser-and-engine.test.ts)
+[![Vitest](https://img.shields.io/badge/Vitest-66%2F66%20Passing-22c55e?style=flat-square&logo=vitest&logoColor=white)](tests/unit/fe-v31-upgrades.test.ts)
 [![PWA](https://img.shields.io/badge/PWA-Offline%20Ready-6366f1?style=flat-square)](vite.config.mts)
 [![Dexie](https://img.shields.io/badge/Storage-Dexie%20IndexedDB-f59e0b?style=flat-square)](src/shared/db/dexie-db.ts)
 [![License: MIT](https://img.shields.io/badge/License-MIT-94a3b8?style=flat-square)](LICENSE)
@@ -13,15 +14,15 @@
 
 ## Giao diện thực tế (Visual Showcase)
 
-| Sảnh chính & Thư viện theo mã môn FPT | Trình rà soát đề & Lọc câu thiếu đáp án |
+| Sảnh chính & Thư viện theo mã môn FPT | Trình rà soát đề, Lọc trùng & Thiếu đáp án |
 | --- | --- |
 | ![Sảnh chính OmniQuiz FE](docs/screenshots/fe-lobby-dark.png) | ![Smart Review Editor](docs/screenshots/fe-smart-review.png) |
-| Kéo-thả đề, dán nhanh Quizlet/Text, mở đề mẫu `PRF192` / `DBI202`, lọc thư viện IndexedDB theo mã môn. | Đối chiếu 2 cột văn bản gốc, lọc `Thiếu đáp án` / `Chọn nhiều` / `Có code`, hỗ trợ Nhập nhanh chuỗi đáp án `A–F`. |
+| Kéo-thả **1 hoặc nhiều file cùng môn**, thanh **Mastery % (`Đã thuộc X/N`)**, nút **`Ôn N câu sai`**, sao lưu `.json` và xuất `.TXT` / Quizlet `.TSV`. | Đối chiếu 2 cột văn bản gốc, lọc `Thiếu đáp án` / `Trùng lặp` / `Chọn nhiều` / `Có code`, xóa toàn bộ câu trùng 1 chạm và Nhập nhanh đáp án `A–F`. |
 
-| Phòng thi EOS Mode (1 câu/màn hình & Code C) | Chế độ Practice cày source (Check tức thì) |
+| Phòng thi EOS Mode (1 câu/màn hình & Tô màu Code) | Chế độ Practice cày source (Check tức thì) |
 | --- | --- |
 | ![EOS Exam Mode](docs/screenshots/fe-eos-exam.png) | ![Practice Drill Mode](docs/screenshots/fe-practice-drill.png) |
-| Thanh EOS gọn (`A-/A+`, đồng hồ wall-clock, cờ), khối code có số dòng sắc nét, Question Map 4 trạng thái. | Chọn đáp án báo đúng/sai ngay, xem giải thích tức thì, gạch loại trừ phương án, nhấn `Enter`/`Space` sang câu. |
+| Thanh EOS gọn (`A-/A+`, đồng hồ wall-clock, cờ), **tô màu cú pháp code chuẩn IDE** (`C/C++`, `Java`, `SQL`, `Python`, `JS/TS`) không cài thêm thư viện, Question Map 4 trạng thái. | Chọn đáp án báo đúng/sai ngay, xem giải thích tức thì, gạch loại trừ phương án, nhấn `Enter`/`Space` sang câu. |
 
 | Bảng điểm thang 10 PASS/FAIL & Làm lại câu sai | Giao diện Mobile Responsive (390px) |
 | --- | --- |
@@ -37,7 +38,8 @@
 - **Hỗ trợ đầy đủ 2–6 phương án (`A–F`) & Chọn nhiều đáp án:** Nhận diện tự động `Choose 2 answers`, `Select three`, `Chọn 2 đáp án`, `Answer: A, C, E`, `Đáp án: B, D`, `=> A, C`, `a)`–`f)`.
 - **Không gán bừa đáp án A:** Mọi câu chưa tìm thấy đáp án được đánh dấu `correctAnswer: []` kèm cảnh báo `missing_answer` để sinh viên sửa nhanh trong **Smart Review Editor** hoặc dùng **Nhập nhanh chuỗi đáp án** (`1A 2BD 3C 4AEF`).
 - **DOCX XML sâu & PDF Studocu:** Tự nhận đáp án in đậm, gạch chân, tô màu, highlight vàng, công thức Word OMML sang KaTeX, ảnh nhúng `word/media/*`; tự lọc dòng header/footer rác kiểu Studocu (`Downloaded by...`, `lOMoARcPSD|...`, số trang).
-- **Tự nhận diện khối Code & Công thức:** Tự tách đoạn code `C/C++`, `Java`, `SQL`, `Python`, `JS/HTML` (kể cả chưa bọc markdown ```` ``` ````) để hiển thị với font monospace + số dòng, kèm hỗ trợ công thức toán `KaTeX`.
+- **Gộp nhiều file cùng môn & Lọc trùng thông minh:** Kéo-thả hoặc chọn nhiều file cùng lúc (VD: `PRF192_SP25.docx` + `PRF192_SU25.pdf`) để parse song song, tự gộp thành 1 bộ đề, phát hiện câu trùng lặp bất kể khác số thứ tự (`Câu 12:` vs `Q45.`) / khoảng trắng, ưu tiên giữ lại bản có đáp án & giải thích đầy đủ và xóa toàn bộ câu trùng chỉ với **1 chạm** trong Smart Review Editor.
+- **Tô màu cú pháp Code chuẩn IDE (Zero-Dependency) & Công thức KaTeX:** Tự tách đoạn code `C/C++`, `Java`, `SQL`, `Python`, `JS/TS` (kể cả chưa bọc markdown ```` ``` ````) và tô màu `keyword`, `type`, `string`, `number`, `comment`, `preprocessor`, `sql-clause` an toàn tuyệt đối chống XSS, đạt chuẩn tương phản WCAG ≥ 4.5:1 ở cả 3 theme; hỗ trợ công thức toán `KaTeX`.
 
 ### 2. Rút đề ngẫu nhiên & Chia chặng cho ngân hàng 300+ câu
 - **Toàn bộ câu hỏi:** Ôn hết toàn bộ file đề.
@@ -52,9 +54,11 @@
 - **Nộp bài chuẩn EOS:** Bắt buộc tick hộp xác nhận **`I want to finish the exam`** trước khi chốt điểm.
 - **Thang điểm 10.00 chuẩn FE:** Chấm chặt câu chọn nhiều đáp án (thiếu hoặc dư 1 ý = 0 điểm), gắn nhãn rõ **`PASS FE (≥ 4.0)`** hoặc **`FAIL (< 4.0)`**, tạo thẳng phiên mới chỉ gồm **các câu sai** hoặc **các câu đã cắm cờ**.
 
-### 4. 100% Local-First & 3 Theme WCAG
-- Không cần tài khoản, không gửi dữ liệu đề thi ra ngoài máy chủ — toàn bộ thư viện đề, lịch sử điểm và sổ câu sai lưu cục bộ trong **IndexedDB (Dexie)**, hỗ trợ xuất/nhập **JSON Backup** bất cứ lúc nào.
-- 3 giao diện đạt độ tương phản WCAG ≥ 4.5:1: **Dark** (mặc định dịu mắt), **Light** (chuẩn EOS sáng), **Sepia** (đọc lâu không mỏi).
+### 4. Mastery % theo bộ đề, Sổ tay câu sai tự động & Sao lưu Local-First
+- **Theo dõi độ thuộc bài (`Đã thuộc X/N câu`) & Sổ câu sai thông minh:** Tự động ghi nhận `correctStreak` và `wrongCount` theo từng câu hỏi của từng bộ đề; khi trả lời đúng **2 lần liên tiếp** một câu từng làm sai, hệ thống tự động gỡ khỏi sổ cần ôn và nâng chỉ số **Mastery %**.
+- **Nút `Ôn N câu sai` 1 chạm trên từng thẻ đề:** Nhảy thẳng vào phiên luyện chỉ gồm các câu đang cần ôn lại mà không cần mở lại toàn bộ bộ đề.
+- **100% Local-First, Sao lưu & Chia sẻ linh hoạt:** Toàn bộ thư viện đề, lịch sử điểm và tiến độ Mastery lưu cục bộ trong **IndexedDB (Dexie)**; hỗ trợ **Sao lưu thư viện (`.json`)**, **Khôi phục backup**, và xuất từng bộ đề đã chuẩn hóa sang **`.TXT`** hoặc **Quizlet `.TSV`** để chia sẻ nhanh cho bạn học.
+- **3 Theme WCAG ≥ 4.5:1:** **Dark** (mặc định dịu mắt), **Light** (chuẩn EOS sáng), **Sepia** (đọc lâu không mỏi) — đồng bộ hoàn chỉnh cả màu cú pháp code.
 
 ---
 

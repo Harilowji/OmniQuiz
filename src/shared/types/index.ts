@@ -41,6 +41,8 @@ export type ExamSourceType =
 
 export interface ExamMeta {
   id: string;
+  /** Canonical parent exam ID when this exam is a retry / wrong-question practice session */
+  sourceExamId?: string;
   title: string;
   description?: string;
   durationMinutes: number;
@@ -169,4 +171,28 @@ export interface ParserWorkerResult {
   rawExtractedText?: string;
   diagramBlobs?: Record<string, string>;
   error?: string;
+}
+
+export interface QuestionMasteryRecord {
+  /** Composite key: `${examId}::${questionId}` */
+  id: string;
+  examId: string;
+  questionId: string;
+  correctStreak: number;
+  wrongCount: number;
+  correctCount: number;
+  /** True once answered wrong and not yet answered right 2 consecutive times */
+  needsReview: boolean;
+  /** True when answered right >= 1 time and not currently needing review */
+  mastered: boolean;
+  lastAttemptedAt: number;
+}
+
+export interface ExamMasteryStats {
+  examId: string;
+  totalQuestions: number;
+  masteredCount: number;
+  masteryPercent: number;
+  wrongQuestionIds: string[];
+  wrongCount: number;
 }
