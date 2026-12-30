@@ -1,57 +1,61 @@
 ================================================================================
-  HƯỚNG DẪN SOẠN ĐỀ THI TRẮC NGHIỆM TRONG THƯ MỤC QUESTION_BANKS
+HƯỚNG DẪN ĐỊNH DẠNG FILE ĐỀ ÔN THI FE ĐH FPT — OMNIQUIZ FE
 ================================================================================
 
-Bạn có thể tạo thêm bao nhiêu file .txt tùy thích trong thư mục này.
-Hệ thống hỗ trợ 2 CÁCH SOẠN ĐỀ:
+OmniQuiz FE hỗ trợ nhận diện tự động các định dạng phổ biến của sinh viên ĐH FPT:
+  1. File Word (.docx)  — tự nhận đáp án in đậm, gạch chân, tô màu, highlight vàng,
+                          công thức OMML và ảnh nhúng.
+  2. File PDF (.pdf)    — ghép dòng theo tọa độ Y, tự lọc header/footer Studocu.
+  3. File văn bản (.txt)— dán trực tiếp hoặc kéo-thả.
+  4. Quizlet / CSV / TSV— file .csv, .tsv hoặc dán trực tiếp từ Quizlet Export.
+  5. File backup (.json)— xuất/nhập nguyên vẹn bộ đề đã rà soát từ OmniQuiz FE.
 
 --------------------------------------------------------------------------------
-CÁCH 1: ĐỊNH DẠNG ĐỀ THI VIỆT NAM TỰ NHIÊN (Khuyên dùng - Rất nhanh & dễ soạn)
+1. ĐỊNH DẠNG CHUẨN TXT (2–6 phương án A–F, chọn 1 hoặc nhiều đáp án)
 --------------------------------------------------------------------------------
-Bạn có thể copy trực tiếp từ đề Word, tài liệu ôn thi của trường học:
+[TITLE]: PRF192 - Đề ôn tập Final Exam
+[TIME]: 60
 
-Câu 1: Cho hàm số y = f(x) có đạo hàm f'(x) = x^2 - 4. Điểm cực tiểu là:
-A. x = 2
-B. x = -2
-C. x = 0
-D. Không có cực tiểu
-Đáp án: A
-Lời giải: Ta có f'(x) = 0 <=> x = ±2. Đạo hàm đổi dấu từ âm sang dương khi qua x = 2 nên x = 2 là điểm cực tiểu.
+Question 1: What is the output of the following C code?
+```c
+#include <stdio.h>
+int main() {
+    int a = 5, b = 2;
+    printf("%d", a / b);
+    return 0;
+}
+```
+A. 2.5
+*B. 2
+C. 3
+D. Compile error
+Explanation: Phép chia hai số nguyên trong C lấy phần nguyên (5 / 2 = 2).
 
-Câu 2: Tính tích phân $ I = \int_0^1 (2x + 1) dx $.
-A. 1        B. 2        C. 3        D. 4
-Đáp án: B
-Lời giải: Nguyên hàm là x^2 + x. Thay cận từ 0 đến 1: (1 + 1) - 0 = 2.
-
-* Mẹo:
-- Hỗ trợ cả 4 đáp án nằm trên 1 dòng như: A. 1   B. 2   C. 3   D. 4
-- Hỗ trợ các kiểu ghi đáp án: "Đáp án: A", "Đáp án đúng: B", "Chọn C", "Answer: D"
-- Hỗ trợ công thức toán học LaTeX đặt giữa hai dấu dollar, ví dụ: $ \frac{a}{b} $, $ \sqrt{x^2 + 1} $, $ \int_0^1 f(x)dx $
-
---------------------------------------------------------------------------------
-CÁCH 2: ĐỊNH DẠNG CBT TIÊU CHUẨN
---------------------------------------------------------------------------------
-Q: Tiêu đề câu hỏi...
-T: single (hoặc multiple cho câu hỏi chọn nhiều đáp án)
-O: Phương án A (chỉ số 0)
-O: Phương án B (chỉ số 1)
-O: Phương án C (chỉ số 2)
-O: Phương án D (chỉ số 3)
-A: 0 (hoặc A: 0,2 nếu chọn nhiều đáp án)
-E: Lời giải chi tiết câu hỏi...
-
-Ví dụ:
-Q: Đạo hàm của hàm số $ f(x) = x^4 $ là:
-T: single
-O: $ 4x^4 $
-O: $ 4x^3 $
-O: $ 5x^4 $
-O: $ x^3 $
-A: 1
-E: Áp dụng công thức (x^n)' = n*x^(n-1), ta có (x^4)' = 4x^3.
+Question 2: Which statements about C pointers are true? (Choose 2 answers)
+A. A pointer stores the memory address of a variable.
+B. sizeof(int*) is always 2 bytes on 64-bit systems.
+C. Dereferencing a NULL pointer causes undefined behavior.
+D. Pointers cannot point to functions.
+E. Pointer arithmetic ignores the pointed type size.
+F. C does not support double pointers.
+Answer: A, C
 
 --------------------------------------------------------------------------------
-LƯU Ý KHI LƯU FILE:
-- Chọn Encoding là UTF-8 trong Notepad để không bị lỗi dấu tiếng Việt.
-- Kéo thả file bất kỳ từ thư mục này vào trình duyệt hoặc chọn file để thi ngay!
-================================================================================
+2. BẢNG ĐÁP ÁN CUỐI FILE HOẶC NHẬP NHANH CHUỖI ĐÁP ÁN (QUICK KEY IMPORT)
+--------------------------------------------------------------------------------
+Nếu đề thi chưa đánh dấu đáp án từng câu, bạn có thể để bảng đáp án cuối file:
+
+ANSWER KEY
+1. B
+2. A, C
+3. D, E, F
+
+Hoặc dùng nút "Nhập nhanh chuỗi đáp án" trong màn hình rà soát đề:
+  1B 2AC 3DEF 4A
+
+--------------------------------------------------------------------------------
+3. ĐỊNH DẠNG QUIZLET (TSV / PASTE TEXT)
+--------------------------------------------------------------------------------
+Mỗi dòng phân tách câu hỏi (kèm các đáp án A/B/C/D nếu có) và đáp án bằng Tab (hoặc ;):
+  What does LIFO stand for?	Last In First Out
+  Which protocol operates at Transport Layer?	TCP
