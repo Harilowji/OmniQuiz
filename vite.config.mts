@@ -7,13 +7,8 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifestFilename: 'manifest.json',
-      includeAssets: [
-        'assets/favicon.svg',
-        'assets/logo-icon.svg',
-        'assets/logo-brand.svg',
-        'assets/logo.png',
-        'assets/logo.svg',
-      ],
+      includeAssets: [],
+      includeManifestIcons: false,
       manifest: {
         name: 'OmniQuiz FE — Ôn thi trắc nghiệm chuẩn FE ĐH FPT',
         short_name: 'OmniQuiz FE',
@@ -40,7 +35,8 @@ export default defineConfig({
       },
       workbox: {
         maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,json}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+        dontCacheBustURLsMatching: /-[a-zA-Z0-9_-]{8}\.(?:js|css|woff2?)$/,
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
