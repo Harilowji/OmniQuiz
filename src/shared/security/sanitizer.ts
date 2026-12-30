@@ -19,10 +19,11 @@ const SANITIZE_CONFIG: Config = {
     'svg', 'path', 'g', 'circle', 'rect', 'line', 'polygon', 'polyline'
   ],
   ALLOWED_ATTR: [
-    'class', 'id', 'src', 'alt', 'width', 'height', 'style', 'title',
-    'aria-hidden', 'aria-pressed', 'aria-selected', 'aria-label', 'role', 'tabindex', 'href', 'target', 'rel',
+    'class', 'id', 'src', 'alt', 'width', 'height', 'style', 'title', 'loading', 'checked',
+    'aria-hidden', 'aria-pressed', 'aria-selected', 'aria-checked', 'aria-label', 'role', 'tabindex', 'href', 'target', 'rel',
     'type', 'disabled', 'for', 'value', 'placeholder', 'autocomplete',
     'data-q', 'data-opt', 'data-rate', 'data-sub', 'data-val', 'data-tab',
+    'data-review-tab', 'data-check-q', 'data-flag-q', 'data-code', 'data-lang',
     // SVG & MathML attributes (preserveAspectRatio is required by KaTeX \sqrt and extensible arrows)
     'viewBox', 'xmlns', 'preserveAspectRatio', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
     'stroke-linejoin', 'd', 'cx', 'cy', 'r', 'x', 'y',

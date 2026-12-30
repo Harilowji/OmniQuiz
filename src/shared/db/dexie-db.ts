@@ -1,10 +1,10 @@
 /**
  * src/shared/db/dexie-db.ts - Local-First IndexedDB Database via Dexie.js
- * Handles Local Storage, Crash Recovery, Auto-Save every 2s, and Offline State.
+ * Stores FPT FE exam libraries, attempt history, flashcards, active session checkpoints, and local logs.
  */
 
 import Dexie, { type Table } from 'dexie';
-import type { Exam, ExamAttempt, FlashcardItem, UserProfile } from '../types';
+import type { Exam, ExamAttempt, FlashcardItem } from '../types';
 
 export interface ActiveSessionRecord {
   id: string; // key: 'current_active_session'
@@ -23,27 +23,12 @@ export interface SystemLogRecord {
   timestamp: number;
 }
 
-export type SyncItemStatus = 'pending' | 'syncing' | 'failed';
-
-export interface PendingSyncItem {
-  id: string;
-  type: 'attempt' | 'submission' | 'profile' | 'exam';
-  payload: any;
-  createdAt: number;
-  updatedAt?: number;
-  retries: number;
-  status?: SyncItemStatus;
-  lastError?: string;
-}
-
 export class OmniQuizDatabase extends Dexie {
   exams!: Table<Exam, string>;
   attempts!: Table<ExamAttempt, string>;
   flashcards!: Table<FlashcardItem, string>;
   activeSession!: Table<ActiveSessionRecord, string>;
-  profiles!: Table<UserProfile, string>;
   systemLogs!: Table<SystemLogRecord, string>;
-  pendingSyncQueue!: Table<PendingSyncItem, string>;
 
   constructor() {
     super('OmniQuizPro_DB');
@@ -63,95 +48,37 @@ export class OmniQuizDatabase extends Dexie {
     this.version(3).stores({
       pendingSyncQueue: 'id, type, createdAt',
     });
-  }
 
-  /**
-   * Enqueue an operation when offline or network fails.
-   * Uses idempotencyKey (or attempt.id for 'attempt' items) as primary key to prevent duplicates.
-   */
-  async enqueuePendingSync(
-    type: 'attempt' | 'submission' | 'profile' | 'exam',
-    payload: any,
-    idempotencyKey?: string
-  ): Promise<string> {
-    const derivedKey =
-      idempotencyKey ||
-      (type === 'attempt' && payload && typeof payload.id === 'string' && payload.id.trim()
-        ? payload.id.trim()
-        : `sync_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`);
-
-    const existing = await this.pendingSyncQueue.get(derivedKey).catch(() => undefined);
-    const now = Date.now();
-    const record: PendingSyncItem = {
-      id: derivedKey,
-      type,
-      payload,
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
-      retries: existing?.retries ?? 0,
-      status: existing?.status ?? 'pending',
-      lastError: existing?.lastError,
-    };
-    await this.pendingSyncQueue.put(record);
-    return derivedKey;
-  }
-
-  /**
-   * Persist updated retry/status metadata for a queued item
-   */
-  async updatePendingSyncItem(item: PendingSyncItem): Promise<void> {
-    await this.pendingSyncQueue.put({
-      ...item,
-      updatedAt: Date.now(),
+    // Version 4: Clean local-first schema for OmniQuiz FE (safely drops deprecated cloud tables)
+    this.version(4).stores({
+      exams: 'id, title, subject, courseCode, createdAt, updatedAt',
+      attempts: 'id, examId, mode, startedAt, submittedAt, isCompleted',
+      flashcards: 'id, questionId, dueDate, interval, easeFactor',
+      activeSession: 'id, savedAt',
+      systemLogs: 'id, type, timestamp',
+      profiles: null,
+      pendingSyncQueue: null,
     });
   }
 
-  /**
-   * Lookup a single pending sync item by idempotency key
-   */
-  async getPendingSyncById(id: string): Promise<PendingSyncItem | undefined> {
-    return this.pendingSyncQueue.get(id);
-  }
-
-  /**
-   * Fetch all pending sync operations in FIFO order
-   */
-  async getPendingSyncQueue(): Promise<PendingSyncItem[]> {
-    return this.pendingSyncQueue.orderBy('createdAt').toArray();
-  }
-
-  /**
-   * Remove item from sync queue once completed
-   */
-  async removePendingSync(id: string): Promise<void> {
-    await this.pendingSyncQueue.delete(id);
-  }
-
-  /**
-   * Save or update an exam locally
-   */
   async saveExam(exam: Exam): Promise<string> {
     await this.exams.put(exam);
     return exam.id;
   }
 
-  /**
-   * Get all exams ordered by update date
-   */
+  async deleteExam(id: string): Promise<void> {
+    await this.exams.delete(id);
+    await this.attempts.where('examId').equals(id).delete();
+  }
+
   async getAllExams(): Promise<Exam[]> {
     return this.exams.orderBy('updatedAt').reverse().toArray();
   }
 
-  /**
-   * Get single exam by ID
-   */
   async getExamById(id: string): Promise<Exam | undefined> {
     return this.exams.get(id);
   }
 
-  /**
-   * Auto-save active examination attempt to prevent any data loss
-   */
   async saveActiveSession(attempt: ExamAttempt, exam: Exam): Promise<void> {
     const record: ActiveSessionRecord = {
       id: 'current_active_session',
@@ -162,9 +89,6 @@ export class OmniQuizDatabase extends Dexie {
     await this.activeSession.put(record);
   }
 
-  /**
-   * Load active recovery session if one exists and is incomplete
-   */
   async loadActiveSession(): Promise<ActiveSessionRecord | null> {
     const session = await this.activeSession.get('current_active_session');
     if (!session) return null;
@@ -175,16 +99,10 @@ export class OmniQuizDatabase extends Dexie {
     return session;
   }
 
-  /**
-   * Clear active session upon legitimate completion or discard
-   */
   async clearActiveSession(): Promise<void> {
     await this.activeSession.delete('current_active_session');
   }
 
-  /**
-   * Save completed or paused attempt into persistent history
-   */
   async saveAttempt(attempt: ExamAttempt): Promise<string> {
     await this.attempts.put(attempt);
     if (attempt.isCompleted) {
@@ -193,47 +111,41 @@ export class OmniQuizDatabase extends Dexie {
     return attempt.id;
   }
 
-  /**
-   * Get attempts history for an exam
-   */
-  async getAttemptsByExam(examId: string): Promise<ExamAttempt[]> {
-    return this.attempts.where('examId').equals(examId).reverse().sortBy('startedAt');
+  async getAllAttempts(): Promise<ExamAttempt[]> {
+    const all = await this.attempts.toArray();
+    return all.sort((a, b) => (b.submittedAt || b.startedAt) - (a.submittedAt || a.startedAt));
   }
 
-  /**
-   * Get single attempt by ID
-   */
+  async getAttemptsByExam(examId: string): Promise<ExamAttempt[]> {
+    const items = await this.attempts.where('examId').equals(examId).toArray();
+    return items.sort((a, b) => (b.submittedAt || b.startedAt) - (a.submittedAt || a.startedAt));
+  }
+
   async getAttemptById(id: string): Promise<ExamAttempt | undefined> {
     return this.attempts.get(id);
   }
 
-  /**
-   * Flashcards: Get items due for review today
-   */
   async getDueFlashcards(now: number = Date.now()): Promise<FlashcardItem[]> {
     return this.flashcards.where('dueDate').belowOrEqual(now).toArray();
   }
 
-  /**
-   * Flashcards: Save or update item
-   */
   async saveFlashcard(item: FlashcardItem): Promise<void> {
     await this.flashcards.put(item);
   }
 
-  /**
-   * Flashcards: Bulk create from exam questions
-   */
   async importQuestionsToFlashcards(exam: Exam): Promise<number> {
     const now = Date.now();
     const flashcards: FlashcardItem[] = exam.questions.map((q) => ({
       id: `fc_${exam.id}_${q.id}`,
       questionId: q.id,
       front: q.text,
-      back: q.correctAnswer
-        .map((idx) => q.options[idx] ?? `Phương án ${idx + 1}`)
-        .join(', '),
-      explanation: q.explanation || 'Không có giải thích chi tiết',
+      back:
+        q.correctAnswer.length > 0
+          ? q.correctAnswer
+              .map((idx) => `${String.fromCharCode(65 + idx)}. ${q.options[idx] ?? ''}`)
+              .join('\n')
+          : q.shortAnswerKey || '(Chưa có đáp án)',
+      explanation: q.explanation || '',
       repetitions: 0,
       interval: 1,
       easeFactor: 2.5,
@@ -245,40 +157,50 @@ export class OmniQuizDatabase extends Dexie {
     return flashcards.length;
   }
 
-  /**
-   * Export all database tables as JSON backup
-   */
   async exportBackup(): Promise<string> {
-    const [exams, attempts, flashcards, profiles] = await Promise.all([
+    const [exams, attempts, flashcards] = await Promise.all([
       this.exams.toArray(),
       this.attempts.toArray(),
       this.flashcards.toArray(),
-      this.profiles.toArray(),
     ]);
 
-    const backup = {
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      exams,
-      attempts,
-      flashcards,
-      profiles,
-    };
-
-    return JSON.stringify(backup, null, 2);
+    return JSON.stringify(
+      {
+        version: 3,
+        app: 'OmniQuiz FE',
+        exportedAt: new Date().toISOString(),
+        exams,
+        attempts,
+        flashcards,
+      },
+      null,
+      2
+    );
   }
 
-  /**
-   * Import database tables from JSON backup
-   */
   async importBackup(jsonString: string): Promise<{ success: boolean; count: number }> {
     try {
       const data = JSON.parse(jsonString);
       if (!data || typeof data !== 'object') {
-        throw new Error('Dữ liệu sao lưu không đúng định dạng!');
+        throw new Error('Dữ liệu sao lưu không đúng định dạng JSON.');
       }
 
       let count = 0;
+
+      // Support importing a single Exam JSON export directly
+      if (Array.isArray(data.questions) && typeof data.title === 'string') {
+        const singleExam = data as Exam;
+        const now = new Date().toISOString();
+        await this.exams.put({
+          ...singleExam,
+          id: singleExam.id || `exam_import_${Date.now()}`,
+          totalQuestions: singleExam.questions.length,
+          createdAt: singleExam.createdAt || now,
+          updatedAt: now,
+        });
+        return { success: true, count: 1 };
+      }
+
       if (Array.isArray(data.exams)) {
         await this.exams.bulkPut(data.exams);
         count += data.exams.length;
@@ -299,9 +221,6 @@ export class OmniQuizDatabase extends Dexie {
     }
   }
 
-  /**
-   * Log an unexpected system/telemetry error to local IndexedDB
-   */
   async logSystemError(entry: Omit<SystemLogRecord, 'id' | 'timestamp'>): Promise<string> {
     const record: SystemLogRecord = {
       id: `err_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -316,9 +235,6 @@ export class OmniQuizDatabase extends Dexie {
     return record.id;
   }
 
-  /**
-   * Retrieve recent system logs
-   */
   async getSystemLogs(limit = 50): Promise<SystemLogRecord[]> {
     try {
       return await this.systemLogs.orderBy('timestamp').reverse().limit(limit).toArray();

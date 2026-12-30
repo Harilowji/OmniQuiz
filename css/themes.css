@@ -1,434 +1,130 @@
-/* themes.css - Design Systems & Eye-Comfort Color Palettes
- * Sameko & BinBox Studio Architecture:
- * - Material 3 Expressive + Frosted Glass Layering
- * - Soft pastel tonal surfaces, high eye comfort for prolonged exam sessions
- * - Restrained black shadows, zero distracting neon glow
- * - Geometric shape scale (--r-xs through --r-pill)
+/* css/themes.css — OmniQuiz FE 3-Theme System (WCAG AA >= 4.5:1 Contrast)
+ * 1. Dark (Default): Calm slate-navy surface for night study
+ * 2. Light (EOS): Clean high-contrast FPT EOS exam sheet
+ * 3. Sepia: Warm paper tones for long reading sessions
  */
 
 :root {
-    --r-xs: 8px;
-    --r-sm: 12px;
-    --r-md: 16px;
-    --r-lg: 22px;
-    --r-xl: 28px;
-    --r-pill: 9999px;
-    --border-radius: 22px;
-    --font-brand: 'Fredoka', 'Quicksand', cursive, sans-serif;
-    --font-family: 'Inter', 'Nunito', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
-    --header-height: 56px;
-    --card-border: #bce2f5;
-    --border: var(--card-border);
-    --border-color: var(--card-border);
+  --r-xs: 6px;
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-pill: 9999px;
+  --font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --header-height: 58px;
+  --touch-min: 42px;
+  --exam-font-scale: 1;
+}
 
-    /* Azota Pro Design System Tokens (Spacing, Scale, Touch, Semantic States) */
-    --space-1: 4px;
-    --space-2: 8px;
-    --space-3: 12px;
-    --space-4: 16px;
-    --space-5: 20px;
-    --space-6: 24px;
-    --space-8: 32px;
-    --touch-min: 44px;
-    --text-xs: 0.75rem;
-    --text-sm: 0.875rem;
-    --text-base: 1rem;
-    --text-lg: 1.125rem;
-    --text-xl: 1.25rem;
-    --status-answered-bg: #dbeafe;
-    --status-answered-border: #2563eb;
-    --status-answered-text: #1e40af;
-    --status-flagged-bg: #fef3c7;
-    --status-flagged-border: #d97706;
-    --status-flagged-text: #92400e;
-    --status-warning-bg: #fee2e2;
-    --status-warning-border: #dc2626;
-    --status-warning-text: #991b1b;
-    --focus-ring: 0 0 0 3px rgba(3, 105, 161, 0.35);
+/* 1. DARK THEME (DEFAULT — Calm Slate, WCAG AA+ contrast) */
+:root,
+body.theme-dark {
+  --bg-page: #0b1220;
+  --bg-elevated: #111b2e;
+  --card-bg: #152136;
+  --card-border: #263652;
+  --card-shadow: 0 6px 24px rgba(0, 0, 0, 0.32);
+  --text-color: #e6edf7;
+  --text-muted: #9fb0c9;
+  --heading-color: #f8fafc;
+  --option-bg: #101a2c;
+  --option-hover-bg: #1b2b46;
+  --option-border: #2d4061;
+  --primary-color: #38bdf8;
+  --primary-hover: #0ea5e9;
+  --primary-contrast: #07131f;
+  --primary-soft: rgba(56, 189, 248, 0.14);
+  --correct-bg: rgba(34, 197, 94, 0.15);
+  --correct-border: #22c55e;
+  --correct-text: #86efac;
+  --incorrect-bg: rgba(239, 68, 68, 0.15);
+  --incorrect-border: #ef4444;
+  --incorrect-text: #fca5a5;
+  --warning-bg: rgba(245, 158, 11, 0.15);
+  --warning-border: #f59e0b;
+  --warning-text: #fcd34d;
+  --code-bg: #090f1a;
+  --code-header-bg: #131f33;
+  --code-border: #263652;
+  --code-text: #e2e8f0;
+  --code-lineno: #64748b;
+  --focus-ring: 0 0 0 3px rgba(56, 189, 248, 0.38);
+}
+
+/* 2. LIGHT THEME (FPT EOS Clean Bright — WCAG AAA text contrast) */
+body.theme-light {
+  --bg-page: #f3f6fa;
+  --bg-elevated: #ffffff;
+  --card-bg: #ffffff;
+  --card-border: #d5dfec;
+  --card-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+  --text-color: #1e293b;
+  --text-muted: #475569;
+  --heading-color: #0f172a;
+  --option-bg: #f8fafc;
+  --option-hover-bg: #e8f2fd;
+  --option-border: #cbd5e1;
+  --primary-color: #0369a1;
+  --primary-hover: #075985;
+  --primary-contrast: #ffffff;
+  --primary-soft: rgba(3, 105, 161, 0.1);
+  --correct-bg: #ecfdf5;
+  --correct-border: #16a34a;
+  --correct-text: #166534;
+  --incorrect-bg: #fef2f2;
+  --incorrect-border: #dc2626;
+  --incorrect-text: #991b1b;
+  --warning-bg: #fffbeb;
+  --warning-border: #d97706;
+  --warning-text: #92400e;
+  --code-bg: #0f172a;
+  --code-header-bg: #1e293b;
+  --code-border: #334155;
+  --code-text: #f1f5f9;
+  --code-lineno: #94a3b8;
+  --focus-ring: 0 0 0 3px rgba(3, 105, 161, 0.3);
+}
+
+/* 3. SEPIA THEME (Eye-Comfort Warm Paper — WCAG AA+ contrast) */
+body.theme-sepia {
+  --bg-page: #f3ecdf;
+  --bg-elevated: #faf5eb;
+  --card-bg: #fdfaf2;
+  --card-border: #d8ccb8;
+  --card-shadow: 0 4px 16px rgba(92, 69, 40, 0.08);
+  --text-color: #3b2f24;
+  --text-muted: #675747;
+  --heading-color: #241b13;
+  --option-bg: #f7f0e3;
+  --option-hover-bg: #efe3cf;
+  --option-border: #cbbca3;
+  --primary-color: #9a4a18;
+  --primary-hover: #7c380f;
+  --primary-contrast: #ffffff;
+  --primary-soft: rgba(154, 74, 24, 0.12);
+  --correct-bg: #ebf7ee;
+  --correct-border: #2f7d4b;
+  --correct-text: #1f5a34;
+  --incorrect-bg: #fdeeee;
+  --incorrect-border: #b83232;
+  --incorrect-text: #8c2020;
+  --warning-bg: #fdf4e2;
+  --warning-border: #b4690e;
+  --warning-text: #7d4706;
+  --code-bg: #26201a;
+  --code-header-bg: #352d25;
+  --code-border: #4a3f34;
+  --code-text: #f5ecdf;
+  --code-lineno: #a69885;
+  --focus-ring: 0 0 0 3px rgba(154, 74, 24, 0.32);
 }
 
 @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-        scroll-behavior: auto !important;
-    }
-}
-
-/* ==========================================================================
-   AZOTA PRO OFFICIAL EXAM MODE (Flat, WCAG AA+ High Contrast, Zero Distraction)
-   ========================================================================== */
-body.azota-official-exam {
-    --bg-gradient: #f1f5f9;
-    --text-color: #0f172a;
-    --heading-color: #0c4a6e;
-    --card-bg: #ffffff;
-    --card-border: #cbd5e1;
-    --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
-    --option-bg: #f8fafc;
-    --option-hover-bg: #e0f2fe;
-    --option-border: #cbd5e1;
-    --primary-color: #0369a1;
-    --primary-hover: #075985;
-    --primary-gradient: linear-gradient(135deg, #0369a1 0%, #0284c7 100%);
-    --stats-bg: #ffffff;
-    --font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-}
-
-body.azota-official-exam::before,
-body.azota-official-exam .app-bg-video,
-body.azota-official-exam .app-bg-still,
-body.azota-official-exam .bg-ambient-canvas,
-body.azota-official-exam #anime-mascot-widget,
-body.azota-official-exam .anime-mascot-widget {
-    display: none !important;
-}
-
-body.azota-official-exam.theme-cyberpunk,
-body.azota-official-exam.theme-kawaii-dark,
-body.azota-official-exam.theme-nord,
-body.azota-official-exam.theme-dracula,
-body.azota-official-exam.theme-monokai {
-    --bg-gradient: #0f172a;
-    --text-color: #f8fafc;
-    --heading-color: #e2e8f0;
-    --card-bg: #1e293b;
-    --card-border: #334155;
-    --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-    --option-bg: #0f172a;
-    --option-hover-bg: #1e3a5f;
-    --option-border: #475569;
-    --primary-color: #38bdf8;
-    --primary-hover: #0ea5e9;
-    --stats-bg: #1e293b;
-}
-
-/* Animated Video Background System (Sameko Gaming Live Wallpaper) */
-.app-bg-video {
-    position: fixed;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    max-width: 100%;
-    object-fit: cover;
-    object-position: center center;
-    z-index: -2;
-    pointer-events: none;
-    opacity: var(--app-bg-opacity, 0.55);
-    filter: blur(var(--app-bg-blur, 0px)) brightness(var(--app-bg-brightness, 1));
-    transition: opacity 0.5s ease;
-    display: none;
-    will-change: opacity, transform;
-    transform: translateZ(0);
-}
-
-.app-bg-still {
-    position: fixed;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    max-width: 100%;
-    background-size: cover;
-    background-position: center center;
-    background-repeat: no-repeat;
-    z-index: -2;
-    pointer-events: none;
-    opacity: var(--app-bg-opacity, 0.55);
-    filter: blur(var(--app-bg-blur, 0px)) brightness(var(--app-bg-brightness, 1));
-    transition: opacity 0.5s ease;
-    display: none;
-    will-change: opacity, transform;
-    transform: translateZ(0);
-}
-
-/* Base Shared Pseudo-Element for Calming Ambient Backgrounds */
-body {
-    position: relative;
-    min-height: 100vh;
-}
-
-body::before {
-    content: '';
-    position: fixed;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    max-width: 100%;
-    z-index: -1;
-    pointer-events: none;
-    transform: translateZ(0);
-    -webkit-transform: translateZ(0);
-    will-change: transform;
-    backface-visibility: hidden;
-    transition: opacity 0.35s ease, background 0.35s ease;
-}
-
-/* Smooth View Transition for Themes (Sameko Elastic Theme Morphing) */
-::view-transition-old(root),
-::view-transition-new(root) {
-    animation-duration: 0.38s;
-    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-::view-transition-old(root) {
-    animation-name: samekoThemeFadeOut;
-}
-
-::view-transition-new(root) {
-    animation-name: samekoThemeFadeIn;
-}
-
-@keyframes samekoThemeFadeOut {
-    from { opacity: 1; transform: scale(1); }
-    to { opacity: 0; transform: scale(0.992); }
-}
-
-@keyframes samekoThemeFadeIn {
-    from { opacity: 0; transform: scale(1.008); }
-    to { opacity: 1; transform: scale(1); }
-}
-
-/* Elevation & Layering for Core Panels - High Performance GPU Composited */
-.modal-content {
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    transition: background 0.2s ease, border-color 0.2s ease;
-}
-
-.upload-studio-card {
-    contain: content;
-    transform: translateZ(0);
-    transition: background 0.2s ease, border-color 0.2s ease;
-}
-
-.top-navbar,
-.palette-sidebar,
-.sticky-stats-bar {
-    transform: translateZ(0);
-    -webkit-transform: translateZ(0);
-    backface-visibility: hidden;
-    contain: layout style;
-    transition: background 0.2s ease, border-color 0.2s ease;
-}
-
-/* ==========================================================================
-   1. Sameko Kawaii Light (Ocean Saba Default: Crisp Marine, Eye Comfort)
-   ========================================================================== */
-:root, body.theme-academic, body.theme-kawaii-light {
-    --bg-gradient: #e8f4fc;
-    --text-color: #2a4a5a;
-    --heading-color: #1a3a50;
-    --card-bg: rgba(255, 255, 255, 0.95);
-    --card-border: #bce2f5;
-    --card-shadow: 0 10px 28px rgba(74, 155, 201, 0.14), 0 2px 6px rgba(74, 155, 201, 0.05);
-    --option-bg: rgba(240, 248, 255, 0.88);
-    --option-hover-bg: #eff8fe;
-    --option-border: #bce2f5;
-    --primary-color: #4a9bc9;
-    --primary-hover: #3a8ab8;
-    --primary-gradient: linear-gradient(135deg, #4a9bc9 0%, #3a8ab8 100%);
-    --exp-bg: rgba(232, 244, 252, 0.95);
-    --exp-border: #4a9bc9;
-    --stats-bg: rgba(255, 255, 255, 0.95);
-    --correct-bg: #eafaf1;
-    --correct-border: #5dbe8a;
-    --correct-text: #1b7d3f;
-    --incorrect-bg: #fff1f2;
-    --incorrect-border: #e55a5a;
-    --incorrect-text: #a8071a;
-    --accent-pink: #ff8fab;
-    --accent-mint: #5dbe8a;
-}
-
-body.theme-academic::before, body.theme-kawaii-light::before {
-    background-color: rgba(232, 244, 252, 0.45);
-    background-image: 
-        radial-gradient(circle at 12% 15%, rgba(255, 255, 255, 0.9) 0%, transparent 45%),
-        radial-gradient(circle at 88% 18%, rgba(188, 226, 245, 0.6) 0%, transparent 50%),
-        radial-gradient(circle at 50% 82%, rgba(208, 232, 245, 0.7) 0%, transparent 60%),
-        radial-gradient(circle at 85% 85%, rgba(255, 143, 171, 0.15) 0%, transparent 35%);
-}
-
-/* ==========================================================================
-   2. Sameko Sakura Pastel (True Cherry Blossom: Soft, Dreamy, Gentle)
-   ========================================================================== */
-body.theme-playful, body.theme-sakura {
-    --bg-gradient: #fff5f8;
-    --text-color: #5d4a4d;
-    --heading-color: #8b5f65;
-    --card-bg: rgba(255, 250, 252, 0.92);
-    --card-border: #ffcad4;
-    --card-shadow: 0 10px 28px rgba(255, 182, 193, 0.18), 0 2px 6px rgba(255, 105, 180, 0.06);
-    --option-bg: rgba(255, 240, 245, 0.88);
-    --option-hover-bg: #ffe4e1;
-    --option-border: #ffcad4;
-    --primary-color: #ff9aaf;
-    --primary-hover: #ff758f;
-    --primary-gradient: linear-gradient(135deg, #ff9aaf 0%, #ff758f 100%);
-    --exp-bg: rgba(255, 240, 245, 0.95);
-    --exp-border: #ff9aaf;
-    --stats-bg: rgba(255, 250, 252, 0.92);
-    --correct-bg: #f2fbf2;
-    --correct-border: #b8e2b8;
-    --correct-text: #2d8a2d;
-    --incorrect-bg: #fff5f5;
-    --incorrect-border: #ffb3b3;
-    --incorrect-text: #c0392b;
-    --accent-pink: #ff758f;
-    --accent-mint: #b8e2b8;
-}
-
-body.theme-playful::before, body.theme-sakura::before {
-    background-color: rgba(255, 245, 248, 0.45);
-    background-image: 
-        radial-gradient(circle at 10% 12%, rgba(255, 255, 255, 0.9) 0%, transparent 45%),
-        radial-gradient(circle at 90% 15%, rgba(255, 202, 212, 0.55) 0%, transparent 50%),
-        radial-gradient(circle at 50% 85%, rgba(255, 228, 225, 0.7) 0%, transparent 60%),
-        radial-gradient(circle at 85% 85%, rgba(255, 154, 175, 0.2) 0%, transparent 40%);
-}
-
-/* ==========================================================================
-   3. Sameko Kawaii Dark (Deep Ocean Slate: Night Exam Eye Comfort)
-   ========================================================================== */
-body.theme-cyberpunk, body.theme-kawaii-dark {
-    --bg-gradient: #0d1a25;
-    --text-color: #e0f0ff;
-    --heading-color: #88c9ea;
-    --card-bg: rgba(20, 34, 47, 0.92);
-    --card-border: #233b4e;
-    --card-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.2);
-    --option-bg: rgba(22, 38, 53, 0.88);
-    --option-hover-bg: #1f354a;
-    --option-border: #2c475d;
-    --primary-color: #88c9ea;
-    --primary-hover: #5eb7e0;
-    --primary-gradient: linear-gradient(135deg, #88c9ea 0%, #5eb7e0 100%);
-    --exp-bg: rgba(21, 37, 53, 0.95);
-    --exp-border: #88c9ea;
-    --stats-bg: rgba(20, 34, 47, 0.92);
-    --correct-bg: rgba(125, 206, 160, 0.15);
-    --correct-border: #7dcea0;
-    --correct-text: #7dcea0;
-    --incorrect-bg: rgba(255, 107, 107, 0.15);
-    --incorrect-border: #ff6b6b;
-    --incorrect-text: #ff6b6b;
-    --accent-pink: #ff6b6b;
-    --accent-mint: #7dcea0;
-}
-
-body.theme-cyberpunk::before, body.theme-kawaii-dark::before {
-    background-color: rgba(13, 26, 37, 0.55);
-    background-image: 
-        radial-gradient(circle at 10% 10%, rgba(136, 201, 234, 0.12) 0px, transparent 45%),
-        radial-gradient(circle at 90% 90%, rgba(94, 183, 224, 0.12) 0px, transparent 45%);
-}
-
-/* ==========================================================================
-   4. Sameko Nord (Arctic Frost Calm: High Contrast, Soothing Blue-Grey)
-   ========================================================================== */
-body.theme-emerald, body.theme-nord {
-    --bg-gradient: #242933;
-    --text-color: #eceff4;
-    --heading-color: #88c0d0;
-    --card-bg: rgba(46, 52, 64, 0.92);
-    --card-border: #3b4252;
-    --card-shadow: 0 10px 30px rgba(0, 0, 0, 0.4), 0 2px 6px rgba(0, 0, 0, 0.2);
-    --option-bg: rgba(46, 52, 64, 0.88);
-    --option-hover-bg: #3b4252;
-    --option-border: #434c5e;
-    --primary-color: #88c0d0;
-    --primary-hover: #8fbcbb;
-    --primary-gradient: linear-gradient(135deg, #88c0d0 0%, #8fbcbb 100%);
-    --exp-bg: rgba(36, 41, 51, 0.95);
-    --exp-border: #88c0d0;
-    --stats-bg: rgba(46, 52, 64, 0.92);
-    --correct-bg: rgba(163, 190, 140, 0.15);
-    --correct-border: #a3be8c;
-    --correct-text: #a3be8c;
-    --incorrect-bg: rgba(191, 97, 106, 0.15);
-    --incorrect-border: #bf616a;
-    --incorrect-text: #bf616a;
-    --accent-pink: #bf616a;
-    --accent-mint: #a3be8c;
-}
-
-body.theme-emerald::before, body.theme-nord::before {
-    background-color: rgba(36, 41, 51, 0.55);
-    background-image: 
-        radial-gradient(circle at 15% 15%, rgba(136, 192, 208, 0.1) 0px, transparent 45%),
-        radial-gradient(circle at 85% 85%, rgba(143, 188, 187, 0.1) 0px, transparent 45%);
-}
-
-/* ==========================================================================
-   5. Sameko Dracula (Cyber Vampire Neon / Pastel Glow)
-   ========================================================================== */
-body.theme-minimalist, body.theme-dracula {
-    --bg-gradient: #21222c;
-    --text-color: #f8f8f2;
-    --heading-color: #ff79c6;
-    --card-bg: rgba(40, 42, 54, 0.92);
-    --card-border: #44475a;
-    --card-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.2);
-    --option-bg: rgba(40, 42, 54, 0.88);
-    --option-hover-bg: #343746;
-    --option-border: #6272a4;
-    --primary-color: #ff79c6;
-    --primary-hover: #ff92d0;
-    --primary-gradient: linear-gradient(135deg, #ff79c6 0%, #bd93f9 100%);
-    --exp-bg: rgba(33, 34, 44, 0.95);
-    --exp-border: #bd93f9;
-    --stats-bg: rgba(40, 42, 54, 0.92);
-    --correct-bg: rgba(80, 250, 123, 0.15);
-    --correct-border: #50fa7b;
-    --correct-text: #50fa7b;
-    --incorrect-bg: rgba(255, 85, 85, 0.15);
-    --incorrect-border: #ff5555;
-    --incorrect-text: #ff5555;
-    --accent-pink: #ff79c6;
-    --accent-mint: #50fa7b;
-}
-
-body.theme-minimalist::before, body.theme-dracula::before {
-    background-color: rgba(33, 34, 44, 0.55);
-    background-image: 
-        radial-gradient(circle at 10% 10%, rgba(189, 147, 249, 0.12) 0px, transparent 45%),
-        radial-gradient(circle at 90% 90%, rgba(255, 121, 198, 0.12) 0px, transparent 45%);
-}
-
-/* ==========================================================================
-   6. Sameko Monokai (Vibrant Hacker Pro Syntax)
-   ========================================================================== */
-body.theme-sepia, body.theme-monokai {
-    --bg-gradient: #1e1f1c;
-    --text-color: #f8f8f2;
-    --heading-color: #a6e22e;
-    --card-bg: rgba(39, 40, 34, 0.92);
-    --card-border: #3e3d32;
-    --card-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.2);
-    --option-bg: rgba(39, 40, 34, 0.88);
-    --option-hover-bg: #34352d;
-    --option-border: #49483e;
-    --primary-color: #a6e22e;
-    --primary-hover: #b8f32e;
-    --primary-gradient: linear-gradient(135deg, #a6e22e 0%, #b8f32e 100%);
-    --exp-bg: rgba(30, 31, 28, 0.95);
-    --exp-border: #a6e22e;
-    --stats-bg: rgba(39, 40, 34, 0.92);
-    --correct-bg: rgba(166, 226, 46, 0.15);
-    --correct-border: #a6e22e;
-    --correct-text: #a6e22e;
-    --incorrect-bg: rgba(249, 38, 114, 0.15);
-    --incorrect-border: #f92672;
-    --incorrect-text: #f92672;
-    --accent-pink: #f92672;
-    --accent-mint: #a6e22e;
-}
-
-body.theme-sepia::before, body.theme-monokai::before {
-    background-color: rgba(30, 31, 28, 0.55);
-    background-image: 
-        radial-gradient(circle at 10% 10%, rgba(166, 226, 46, 0.12) 0px, transparent 45%),
-        radial-gradient(circle at 90% 90%, rgba(249, 38, 114, 0.1) 0px, transparent 45%);
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

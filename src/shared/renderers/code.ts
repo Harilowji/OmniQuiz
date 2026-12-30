@@ -1,12 +1,9 @@
 /**
  * src/shared/renderers/code.ts - Code Highlighting & Informatics Syntax Renderer
- * Supports C, C++, Python, Pascal, Java, JavaScript, SQL with line numbering & copy.
+ * Supports C, C++, Python, Java, JavaScript, SQL with crisp line numbering & copy button.
  */
 
 export class CodeRenderer {
-  /**
-   * Escape HTML entities
-   */
   static escapeHtml(text: string): string {
     return text
       .replace(/&/g, '&amp;')
@@ -17,7 +14,7 @@ export class CodeRenderer {
   }
 
   /**
-   * Render formatted code block with header, language badge, line numbers, and copy button
+   * Render formatted code block (compact single-line HTML so parent pre-wrap never injects blank lines)
    */
   static renderCodeBlock(code: string, language: string = 'plaintext'): string {
     const cleanCode = code.trim();
@@ -29,21 +26,11 @@ export class CodeRenderer {
           line
         )}</span></span>`;
       })
-      .join('\n');
+      .join('');
 
     const cleanLang = language.toLowerCase() || 'code';
 
-    return `
-      <div class="quiz-code-block-wrap" data-lang="${cleanLang}">
-        <div class="quiz-code-header">
-          <span class="code-lang-tag">${cleanLang.toUpperCase()}</span>
-          <button type="button" class="btn-copy-code" data-code="${encodeURIComponent(cleanCode)}">
-            <span class="copy-label">Sao chép</span>
-          </button>
-        </div>
-        <pre class="quiz-code-block"><code>${numberedLines}</code></pre>
-      </div>
-    `.trim();
+    return `<div class="quiz-code-block-wrap" data-lang="${cleanLang}"><div class="quiz-code-header"><span class="code-lang-tag">${cleanLang.toUpperCase()}</span><button type="button" class="btn-copy-code" data-code="${encodeURIComponent(cleanCode)}"><span class="copy-label">Sao chép</span></button></div><pre class="quiz-code-block"><code>${numberedLines}</code></pre></div>`;
   }
 
   /**
