@@ -1,21 +1,22 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ExamStateMachine } from '../../src/features/exam-engine/exam-state-machine';
-import { analyticsService } from '../../src/features/analytics/analytics-service';
+import {
+  analyticsService,
+  createWrongQuestionsRetryExam,
+} from '../../src/features/analytics/analytics-service';
 import { localDB } from '../../src/shared/db/dexie-db';
-import { supabaseSync } from '../../src/shared/db/supabase';
 import { getSampleExamByKey } from '../../src/shared/sample-banks';
 
 if (typeof window === 'undefined') {
   (globalThis as unknown as { window: unknown }).window = globalThis;
 }
 
-describe('Integration Test: End-to-End Exam Flow & Analytics Pipeline', () => {
+describe('Integration Test: FPT FE Sample Exam Lifecycle & 10-Point Grading', () => {
   let fsm: ExamStateMachine;
 
   beforeEach(() => {
-    vi.spyOn(localDB, 'saveActiveSession').mockResolvedValue(undefined as unknown as string);
-    vi.spyOn(localDB, 'saveAttempt').mockResolvedValue('attempt_123');
-    vi.spyOn(supabaseSync, 'syncAttemptToCloud').mockResolvedValue({ ok: true });
+    vi.spyOn(localDB, 'saveActiveSession').mockResolvedValue();
+    vi.spyOn(localDB, 'saveAttempt').mockResolvedValue('attempt_fe_1');
     fsm = new ExamStateMachine();
   });
 
@@ -24,75 +25,44 @@ describe('Integration Test: End-to-End Exam Flow & Analytics Pipeline', () => {
     vi.restoreAllMocks();
   });
 
-  it('should execute full CBT exam lifecycle with 100% accurate grading and analytics', async () => {
-    // 1. Load standardized fixture: chem_12 (5 questions)
-    const exam = await getSampleExamByKey('chem_12');
+  it('executes full PRF192 exam lifecycle, grades on FE 10-point scale, and builds wrong retry exam', async () => {
+    const exam = await getSampleExamByKey('fe_sample_prf192');
     expect(exam).toBeDefined();
-    expect(exam!.questions).toHaveLength(5);
+    expect(exam!.questions).toHaveLength(15);
 
-    // 2. Start exam session
-    const onStateChange = vi.fn();
-    const onExamSubmitted = vi.fn();
     await fsm.startSession(exam!, 'exam', {
-      onStateChange,
+      onStateChange: vi.fn(),
       onTimerTick: vi.fn(),
       onAnswerChange: vi.fn(),
       onAutoSaved: vi.fn(),
-      onExamSubmitted,
+      onExamSubmitted: vi.fn(),
     });
 
-    expect(fsm.isRunning()).toBe(true);
+    // Answer first 9 questions correctly, Q10 wrong, leave Q11-Q15 unanswered
+    for (let i = 0; i < 9; i++) {
+      for (const ans of exam!.questions[i]!.correctAnswer) {
+        fsm.selectAnswer(i, ans);
+      }
+    }
+    // Wrong answer on Q10 (index 9: correct is [2], pick 0)
+    fsm.selectAnswer(9, 0);
 
-    // 3. Simulate answering:
-    // Answer Q1 correctly: option B (index 1)
-    fsm.setCurrentQuestionIndex(0);
-    fsm.selectAnswer(0, 1);
-
-    // Answer Q2 correctly: option A (index 0)
-    fsm.setCurrentQuestionIndex(1);
-    fsm.selectAnswer(1, 0);
-
-    // Answer Q3 correctly: option A (index 0)
-    fsm.setCurrentQuestionIndex(2);
-    fsm.selectAnswer(2, 0);
-
-    // Answer Q4 incorrectly: user picks C (index 2), correct is B (index 1)
-    fsm.setCurrentQuestionIndex(3);
-    fsm.selectAnswer(3, 2);
-
-    // Q5 unanswered
-
-    // 4. Submit exam
     const attempt = await fsm.submit();
     expect(attempt).not.toBeNull();
-    expect(fsm.isSubmitted()).toBe(true);
-    expect(attempt?.isCompleted).toBe(true);
+    expect(attempt!.isCompleted).toBe(true);
 
-    // 3 correct out of 5 questions = 60%
-    expect(attempt?.accuracy).toBe(60);
-    expect(attempt?.score).toBe(60);
+    const summary = analyticsService.generateReport(exam!, attempt!);
+    expect(summary.totalQuestions).toBe(15);
+    expect(summary.correctCount).toBe(9);
+    expect(summary.wrongCount).toBe(1);
+    expect(summary.unansweredCount).toBe(5);
+    expect(summary.score10).toBe(6.0);
+    expect(summary.passed).toBe(true);
+    expect(summary.safePass).toBe(true);
 
-    // 5. Generate comprehensive post-exam analytics report
-    const report = analyticsService.generateReport(exam!, attempt!);
-    expect(report).toBeDefined();
-    expect(report.totalQuestions).toBe(5);
-    expect(report.correctCount).toBe(3);
-    expect(report.wrongCount).toBe(1);
-    expect(report.unansweredCount).toBe(1);
-    expect(report.scorePercentage).toBe(60);
-
-    // Verify Subject Mastery Radar
-    expect(report.subjectRadar.length).toBeGreaterThan(0);
-    const chemMastery = report.subjectRadar.find((r) => r.subject.includes('Hóa'));
-    expect(chemMastery).toBeDefined();
-    expect(chemMastery?.correct).toBe(3);
-    expect(chemMastery?.total).toBe(5);
-    expect(chemMastery?.masteryPercentage).toBe(60);
-
-    // Verify Time Distribution Analysis items
-    expect(report.timeDistribution).toHaveLength(5);
-    expect(report.timeDistribution[0]?.isCorrect).toBe(true);
-    expect(report.timeDistribution[3]?.isCorrect).toBe(false);
-    expect(report.timeDistribution[4]?.isCorrect).toBe(false);
+    const retryExam = createWrongQuestionsRetryExam(exam!, attempt!, true);
+    expect(retryExam).not.toBeNull();
+    expect(retryExam!.questions).toHaveLength(6); // 1 wrong + 5 unanswered
+    expect(retryExam!.questions[0]!.codeSnippet?.code).toContain('int f(int n)');
   });
 });

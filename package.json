@@ -1,7 +1,7 @@
 {
-  "name": "omniquiz-pro",
-  "version": "2.5.0",
-  "description": "OmniQuiz PRO - Full-Stack Computer-Based Testing (CBT) Platform with Node.js Backend API, Database, Auth & PWA",
+  "name": "omniquiz-fe",
+  "version": "3.1.0",
+  "description": "OmniQuiz FE - Công cụ web local-first siêu gọn giúp sinh viên ĐH FPT upload file đề trắc nghiệm có đáp án để tự động parse, luyện tập và thi thử chuẩn phong cách FE (EOS Client).",
   "main": "src/app/main.ts",
   "scripts": {
     "start": "vite preview",
@@ -13,45 +13,36 @@
     "test:unit": "vitest run"
   },
   "keywords": [
-    "cbt",
+    "fpt",
+    "fpt-university",
+    "fe-exam",
+    "eos-client",
     "quiz",
-    "exam",
-    "education",
-    "fullstack",
-    "nodejs",
-    "database",
-    "api",
+    "local-first",
+    "indexeddb",
+    "dexie",
+    "katex",
     "pwa"
   ],
   "author": "Harilowji",
   "license": "MIT",
   "dependencies": {
-    "@supabase/supabase-js": "^2.117.2",
-    "@types/jszip": "^3.4.0",
-    "canvas-confetti": "^1.9.4",
-    "chart.js": "^4.5.1",
     "dexie": "^4.4.6",
     "dompurify": "^3.4.16",
-    "exceljs": "^4.4.0",
-    "jspdf": "^4.2.1",
     "jszip": "^3.10.2",
     "katex": "^0.19.0",
-    "konva": "^10.13.0",
     "lucide": "^1.52.0",
     "mammoth": "^1.13.0",
-    "pdfjs-dist": "^6.4.299",
-    "qrcode": "^1.5.4"
+    "pdfjs-dist": "^6.4.299"
   },
   "engines": {
     "node": ">=18.0.0"
   },
   "devDependencies": {
-    "@types/canvas-confetti": "^1.9.0",
     "@types/dompurify": "^3.0.5",
     "@types/jsdom": "^30.0.0",
     "@types/katex": "^0.16.8",
     "@types/node": "^26.6.4",
-    "@types/qrcode": "^1.5.6",
     "jsdom": "^29.1.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.2",

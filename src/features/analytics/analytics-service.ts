@@ -1,516 +1,671 @@
 /**
- * src/features/analytics/analytics-service.ts - Post-Exam Analytics & Export Service
- * Features: Radar Chart for Subject Mastery, Time Distribution Analysis, PDF/CSV/JSON Exports.
+ * src/features/analytics/analytics-service.ts
+ * Lean FE Grading (10.00 scale, PASS >= 4.00), Attempt History,
+ * Per-Question Mastery Tracking (auto-clear wrong after 2 consecutive correct answers),
+ * Wrong-Question Session Builders, and Clean .TXT / Quizlet .TSV Exporters.
  */
 
-import {
-  Chart,
-  RadarController,
-  BarController,
-  RadialLinearScale,
-  PointElement,
-  LineElement,
-  BarElement,
-  CategoryScale,
-  LinearScale,
-  Filler,
-  Tooltip,
-  Legend,
-} from 'chart.js';
-import type { Exam, ExamAttempt, ExamAnalyticsReport, SubjectSkillMastery, QuestionTimeAnalysis } from '../../shared/types';
-import { escapeHtml, sanitizeCsvCell } from '../../shared/security/sanitizer';
-import { scoreGdpt2018Question } from '../exam-engine/gdpt-scoring';
+import type {
+  Exam,
+  ExamAttempt,
+  ExamMasteryStats,
+  ExamResultSummary,
+  Question,
+  QuestionMasteryRecord,
+} from '../../shared/types';
+import { localDB } from '../../shared/db/dexie-db';
 
-export interface ClassSubmissionRecord {
-  candidateName: string;
-  candidateSbd?: string;
-  score: number;
-  correctCount: number;
-  totalQuestions: number;
-  timeSpentSeconds: number;
-  tabSwitches: number;
-  submittedAt: string;
-  answers: Record<string | number, unknown>;
+export interface WrongQuestionRecord {
+  question: Question;
+  examId: string;
+  examTitle: string;
+  subject: string;
+  userAnswers: number[];
+  correctAnswers: number[];
+  failCount: number;
+  lastFailedAt: number;
 }
 
-export interface ClassProctorLogRecord {
-  candidateName: string;
-  eventType: string;
-  detail: string;
-  occurredAt: string;
+export interface ExamScoreStats {
+  examId: string;
+  attemptCount: number;
+  bestScore10: number;
+  latestScore10: number;
+  lastAttemptAt: number;
 }
 
-export interface ScoreHistogramBin {
-  label: string;
-  count: number;
+export const FE_PASS_THRESHOLD = 4.0;
+export const FE_SAFE_PASS_THRESHOLD = 5.0;
+export const WRONG_AUTO_CLEAR_STREAK = 2;
+
+/**
+ * Strict FPT FE grading for a single question.
+ * Multi-select requires exact match (all correct options selected, no extras, no missing).
+ */
+export function isQuestionCorrect(
+  question: Question,
+  selectedAnswers?: number[],
+  shortAnswer?: string
+): boolean {
+  if (question.type === 'short_answer') {
+    const key = (question.shortAnswerKey || '').trim().toLowerCase();
+    const ans = (shortAnswer || '').trim().toLowerCase();
+    if (!key || !ans) return false;
+    return key.replace(',', '.') === ans.replace(',', '.');
+  }
+
+  const correct = Array.from(new Set(question.correctAnswer || [])).sort((a, b) => a - b);
+  const selected = Array.from(new Set(selectedAnswers || [])).sort((a, b) => a - b);
+
+  if (correct.length === 0 || selected.length === 0) return false;
+  if (selected.length !== correct.length) return false;
+
+  return correct.every((val, i) => selected[i] === val);
 }
 
-export interface MissedQuestionStat {
-  questionIndex: number;
-  questionText: string;
-  missCount: number;
-  missRatePercent: number;
+/**
+ * Checks whether the student provided any answer for this question.
+ */
+export function isQuestionAnswered(
+  question: Question,
+  selectedAnswers?: number[],
+  shortAnswer?: string
+): boolean {
+  if (question.type === 'short_answer') {
+    return (shortAnswer || '').trim().length > 0;
+  }
+  return Array.isArray(selectedAnswers) && selectedAnswers.length > 0;
 }
 
-// Register Chart.js components
-Chart.register(
-  RadarController,
-  BarController,
-  RadialLinearScale,
-  PointElement,
-  LineElement,
-  BarElement,
-  CategoryScale,
-  LinearScale,
-  Filler,
-  Tooltip,
-  Legend
-);
+/**
+ * Computes FE 10-point score rounded to 2 decimal places.
+ */
+export function computeFeScore10(correctCount: number, totalQuestions: number): number {
+  if (totalQuestions <= 0) return 0;
+  return Math.round((correctCount / totalQuestions) * 1000) / 100;
+}
+
+/**
+ * Pure state transition for per-question mastery:
+ * - Wrong answer: wrongCount++, correctStreak = 0, needsReview = true, mastered = false
+ * - Correct answer: correctCount++, correctStreak++
+ *   - If previously in needsReview: cleared only when correctStreak >= 2 (WRONG_AUTO_CLEAR_STREAK)
+ *   - Once not in needsReview and correctCount >= 1: mastered = true
+ */
+export function applyQuestionMasteryOutcome(
+  prev: QuestionMasteryRecord | undefined,
+  examId: string,
+  questionId: string,
+  isCorrect: boolean,
+  timestamp: number = Date.now()
+): QuestionMasteryRecord {
+  const id = `${examId}::${questionId}`;
+
+  if (!isCorrect) {
+    return {
+      id,
+      examId,
+      questionId,
+      correctStreak: 0,
+      wrongCount: (prev?.wrongCount ?? 0) + 1,
+      correctCount: prev?.correctCount ?? 0,
+      needsReview: true,
+      mastered: false,
+      lastAttemptedAt: timestamp,
+    };
+  }
+
+  const nextStreak = (prev?.correctStreak ?? 0) + 1;
+  const nextCorrectCount = (prev?.correctCount ?? 0) + 1;
+  const stillNeedsReview = prev?.needsReview ? nextStreak < WRONG_AUTO_CLEAR_STREAK : false;
+
+  return {
+    id,
+    examId,
+    questionId,
+    correctStreak: nextStreak,
+    wrongCount: prev?.wrongCount ?? 0,
+    correctCount: nextCorrectCount,
+    needsReview: stillNeedsReview,
+    mastered: nextCorrectCount >= 1 && !stillNeedsReview,
+    lastAttemptedAt: timestamp,
+  };
+}
+
+/**
+ * Computes ExamMasteryStats from an Exam and its QuestionMasteryRecord list.
+ * masteryPercent = (questions answered right >= 1 time AND not in wrong list) / totalQuestions * 100
+ */
+export function computeExamMasteryStats(
+  exam: Exam,
+  records: QuestionMasteryRecord[]
+): ExamMasteryStats {
+  const recordByQId = new Map<string, QuestionMasteryRecord>();
+  for (const r of records) {
+    if (r.examId === exam.id) {
+      recordByQId.set(r.questionId, r);
+    }
+  }
+
+  const totalQuestions = exam.questions.length;
+  let masteredCount = 0;
+  const wrongQuestionIds: string[] = [];
+
+  for (const q of exam.questions) {
+    const rec = recordByQId.get(q.id);
+    if (!rec) continue;
+    if (rec.needsReview) {
+      wrongQuestionIds.push(q.id);
+    } else if (rec.correctCount >= 1 && rec.mastered) {
+      masteredCount++;
+    }
+  }
+
+  const masteryPercent = totalQuestions > 0 ? Math.round((masteredCount / totalQuestions) * 100) : 0;
+
+  return {
+    examId: exam.id,
+    totalQuestions,
+    masteredCount,
+    masteryPercent,
+    wrongQuestionIds,
+    wrongCount: wrongQuestionIds.length,
+  };
+}
+
+/**
+ * Builds a focused retry Exam from an Exam's currently tracked wrongQuestionIds.
+ * Preserves sourceExamId so answering correctly twice automatically clears questions from the source exam's wrong bank.
+ */
+export function createExamWrongQuestionsSession(
+  exam: Exam,
+  wrongQuestionIds: string[]
+): Exam | null {
+  const wrongSet = new Set(wrongQuestionIds);
+  const selected = exam.questions
+    .filter((q) => wrongSet.has(q.id))
+    .map((q, idx) => ({
+      ...structuredClone(q),
+      index: idx + 1,
+    }));
+
+  if (selected.length === 0) return null;
+
+  const now = new Date().toISOString();
+  const baseTitle = exam.title.replace(/^\[(?:Ôn câu sai|Làm lại câu sai)\]\s*/i, '');
+  const canonicalSourceId = exam.sourceExamId || exam.id;
+
+  return {
+    id: `retry_mastery_${canonicalSourceId}_${Date.now()}`,
+    sourceExamId: canonicalSourceId,
+    title: `[Ôn câu sai] ${baseTitle}`,
+    description: `Ôn tập ${selected.length} câu cần ghi nhớ từ "${baseTitle}" (đúng 2 lần liên tiếp để gỡ khỏi sổ sai)`,
+    durationMinutes: Math.max(10, Math.ceil(selected.length * 1.2)),
+    totalQuestions: selected.length,
+    subject: exam.subject,
+    courseCode: exam.courseCode,
+    sourceType: 'retry',
+    createdAt: now,
+    updatedAt: now,
+    questions: selected,
+  };
+}
+
+/**
+ * Builds a retry exam containing only the questions the student got wrong (or missed).
+ * Preserves sourceExamId, question text, options, codeSnippet, imageUrl, mediaUrl, explanation, and correctAnswer.
+ */
+export function createWrongQuestionsRetryExam(
+  exam: Exam,
+  attempt: ExamAttempt,
+  includeUnanswered: boolean = true
+): Exam | null {
+  const wrongQuestions: Question[] = [];
+
+  exam.questions.forEach((q, idx) => {
+    const selected = attempt.answers[idx] || [];
+    const shortVal = attempt.shortAnswers?.[idx];
+    const answered = isQuestionAnswered(q, selected, shortVal);
+    const correct = isQuestionCorrect(q, selected, shortVal);
+
+    if (!correct && (answered || includeUnanswered)) {
+      wrongQuestions.push({
+        ...structuredClone(q),
+        index: wrongQuestions.length + 1,
+      });
+    }
+  });
+
+  if (wrongQuestions.length === 0) return null;
+
+  const now = new Date().toISOString();
+  const baseTitle = exam.title.replace(/^\[Làm lại câu sai\]\s*/i, '');
+  const canonicalSourceId = exam.sourceExamId || exam.id;
+
+  return {
+    id: `retry_wrong_${canonicalSourceId}_${Date.now()}`,
+    sourceExamId: canonicalSourceId,
+    title: `[Làm lại câu sai] ${baseTitle}`,
+    description: `Luyện lại ${wrongQuestions.length} câu làm sai từ "${baseTitle}"`,
+    durationMinutes: Math.max(10, Math.ceil(wrongQuestions.length * 1.2)),
+    totalQuestions: wrongQuestions.length,
+    subject: exam.subject,
+    courseCode: exam.courseCode,
+    sourceType: 'retry',
+    createdAt: now,
+    updatedAt: now,
+    questions: wrongQuestions,
+  };
+}
+
+/**
+ * Builds a retry exam containing only the flagged questions from an attempt.
+ */
+export function createFlaggedQuestionsRetryExam(exam: Exam, attempt: ExamAttempt): Exam | null {
+  const flaggedSet = new Set(attempt.flaggedQuestions || []);
+  const flaggedQuestions: Question[] = [];
+
+  exam.questions.forEach((q, idx) => {
+    if (flaggedSet.has(idx)) {
+      flaggedQuestions.push({
+        ...structuredClone(q),
+        index: flaggedQuestions.length + 1,
+      });
+    }
+  });
+
+  if (flaggedQuestions.length === 0) return null;
+
+  const now = new Date().toISOString();
+  const baseTitle = exam.title.replace(/^\[Câu cắm cờ\]\s*/i, '');
+  const canonicalSourceId = exam.sourceExamId || exam.id;
+
+  return {
+    id: `retry_flagged_${canonicalSourceId}_${Date.now()}`,
+    sourceExamId: canonicalSourceId,
+    title: `[Câu cắm cờ] ${baseTitle}`,
+    description: `Ôn tập ${flaggedQuestions.length} câu đã cắm cờ từ "${baseTitle}"`,
+    durationMinutes: Math.max(10, Math.ceil(flaggedQuestions.length * 1.2)),
+    totalQuestions: flaggedQuestions.length,
+    subject: exam.subject,
+    courseCode: exam.courseCode,
+    sourceType: 'retry',
+    createdAt: now,
+    updatedAt: now,
+    questions: flaggedQuestions,
+  };
+}
+
+/**
+ * Exports a cleaned Exam into clean OmniQuiz FE plain-text format (.txt) for easy sharing.
+ */
+export function exportExamToTxt(exam: Exam): string {
+  const lines: string[] = [
+    `[TITLE]: ${exam.title}`,
+    `[COURSE]: ${exam.courseCode || exam.subject || 'FE'}`,
+    `[TIME]: ${exam.durationMinutes || 60}`,
+    '',
+  ];
+
+  const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+  exam.questions.forEach((q, idx) => {
+    lines.push(`Question ${idx + 1}: ${q.text.trim()}`);
+    if (q.codeSnippet?.code && !/```/.test(q.text)) {
+      lines.push(`\`\`\`${q.codeSnippet.language || 'c'}`);
+      lines.push(q.codeSnippet.code.trim());
+      lines.push('```');
+    }
+    q.options.forEach((opt, optIdx) => {
+      const letter = letters[optIdx] || String(optIdx + 1);
+      const star = q.correctAnswer.includes(optIdx) ? '*' : '';
+      lines.push(`${star}${letter}. ${opt.trim()}`);
+    });
+    if (q.correctAnswer.length > 0) {
+      const ansLetters = q.correctAnswer.map((i) => letters[i] || String(i + 1)).join(', ');
+      lines.push(`Answer: ${ansLetters}`);
+    } else if (q.shortAnswerKey?.trim()) {
+      lines.push(`Answer: ${q.shortAnswerKey.trim()}`);
+    }
+    if (q.explanation?.trim()) {
+      lines.push(`Explanation: ${q.explanation.trim()}`);
+    }
+    lines.push('');
+  });
+
+  return lines.join('\n').trim() + '\n';
+}
+
+/**
+ * Exports a cleaned Exam into Quizlet-compatible UTF-8 TSV (Term<TAB>Definition per line).
+ */
+export function exportExamToQuizletTsv(exam: Exam): string {
+  const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const sanitizeCell = (raw: string): string =>
+    raw
+      .replace(/\t+/g, '  ')
+      .replace(/\r?\n+/g, ' | ')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
+  const rows: string[] = [];
+
+  exam.questions.forEach((q) => {
+    const stemParts = [q.text.trim()];
+    if (q.codeSnippet?.code && !q.text.includes(q.codeSnippet.code.trim())) {
+      stemParts.push(q.codeSnippet.code.trim());
+    }
+    const optsPart = q.options
+      .map((opt, idx) => `${letters[idx] || idx + 1}. ${opt.trim()}`)
+      .join(' | ');
+    const term = sanitizeCell(optsPart ? `${stemParts.join(' ')} | ${optsPart}` : stemParts.join(' '));
+
+    let def = '';
+    if (q.correctAnswer.length > 0) {
+      def = q.correctAnswer
+        .map((idx) => `${letters[idx] || idx + 1}. ${q.options[idx] ?? ''}`)
+        .join('; ');
+    } else if (q.shortAnswerKey?.trim()) {
+      def = q.shortAnswerKey.trim();
+    } else {
+      def = '(Chưa có đáp án)';
+    }
+
+    if (q.explanation?.trim()) {
+      def = `${def} — ${q.explanation.trim()}`;
+    }
+
+    rows.push(`${term}\t${sanitizeCell(def)}`);
+  });
+
+  return rows.join('\n') + (rows.length > 0 ? '\n' : '');
+}
 
 export class AnalyticsService {
-  private radarChartInstance: Chart | null = null;
-  private timeChartInstance: Chart | null = null;
-
   /**
-   * Compute comprehensive analytics report from attempt & exam
+   * Grade an exam attempt on the FPT FE 10.00 scale.
    */
-  public generateReport(exam: Exam, attempt: ExamAttempt): ExamAnalyticsReport {
+  public generateReport(exam: Exam, attempt: ExamAttempt): ExamResultSummary {
     const totalQuestions = exam.questions.length;
     let correctCount = 0;
     let wrongCount = 0;
     let unansweredCount = 0;
-    let earnedPoints = 0;
-    let maxPoints = 0;
 
-    const subjectMap: Record<string, { correct: number; total: number }> = {};
-    const timeDistribution: QuestionTimeAnalysis[] = [];
+    const wrongQuestionIndices: number[] = [];
+    const unansweredQuestionIndices: number[] = [];
+    const missedQuestionIndices: number[] = [];
 
     exam.questions.forEach((q, idx) => {
-      const timeSpent = attempt.timeSpentPerQuestion[idx] || 0;
-      let isAnswered = false;
-      let userAnswer: unknown;
+      const selected = attempt.answers[idx] || [];
+      const shortVal = attempt.shortAnswers?.[idx];
+      const answered = isQuestionAnswered(q, selected, shortVal);
+      const correct = isQuestionCorrect(q, selected, shortVal);
 
-      if (q.type === 'true_false' || q.type === 'true_false_group') {
-        const tf = attempt.trueFalseAnswers?.[idx];
-        userAnswer = tf;
-        isAnswered = Boolean(tf && Object.values(tf).some((v) => v !== null && v !== undefined));
-      } else if (q.type === 'short_answer' || q.type === 'fill_in') {
-        const shortVal = attempt.shortAnswers?.[idx] ?? '';
-        userAnswer = shortVal;
-        isAnswered = shortVal.trim().length > 0;
+      if (!answered) {
+        unansweredCount++;
+        unansweredQuestionIndices.push(idx);
+        missedQuestionIndices.push(idx);
+      } else if (correct) {
+        correctCount++;
       } else {
-        const mcAnswers = attempt.answers[idx] || [];
-        userAnswer = mcAnswers;
-        isAnswered = mcAnswers.length > 0;
+        wrongCount++;
+        wrongQuestionIndices.push(idx);
+        missedQuestionIndices.push(idx);
       }
-
-      const graded = scoreGdpt2018Question(q, userAnswer);
-      earnedPoints += graded.earnedPoints;
-      maxPoints += graded.maxPoints;
-      const isCorrect = isAnswered && graded.isFullyCorrect;
-
-      if (!isAnswered) unansweredCount++;
-      else if (isCorrect) correctCount++;
-      else wrongCount++;
-
-      // Subject classification
-      const subj = q.subject || exam.subject || 'Tổng hợp';
-      if (!subjectMap[subj]) {
-        subjectMap[subj] = { correct: 0, total: 0 };
-      }
-      subjectMap[subj]!.total += 1;
-      if (isCorrect) subjectMap[subj]!.correct += 1;
-
-      timeDistribution.push({
-        questionIndex: idx + 1,
-        timeSpentSeconds: timeSpent,
-        isCorrect,
-        difficulty: q.difficulty,
-      });
     });
 
-    const subjectRadar: SubjectSkillMastery[] = Object.entries(subjectMap).map(([subject, stats]) => ({
-      subject,
-      correct: stats.correct,
-      total: stats.total,
-      masteryPercentage: stats.total > 0 ? Math.round((stats.correct / stats.total) * 100) : 0,
-    }));
+    const score10 = computeFeScore10(correctCount, totalQuestions);
+    const scorePercentage = totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
 
-    const scorePercentage = maxPoints > 0 ? Math.round((earnedPoints / maxPoints) * 100) : 0;
-    const totalTimeSpentSeconds = Object.values(attempt.timeSpentPerQuestion).reduce((a, b) => a + b, 0);
+    const recordedTime = Object.values(attempt.timeSpentPerQuestion || {}).reduce((a, b) => a + b, 0);
+    const wallElapsed =
+      attempt.submittedAt && attempt.startedAt
+        ? Math.max(0, Math.round((attempt.submittedAt - attempt.startedAt) / 1000))
+        : 0;
+    const totalTimeSpentSeconds = recordedTime > 0 ? recordedTime : wallElapsed;
     const averageTimePerQuestion =
       totalQuestions > 0 ? Math.round(totalTimeSpentSeconds / totalQuestions) : 0;
 
-    // AI/Analytical recommendations
-    const recommendations: string[] = [];
-    subjectRadar.forEach((s) => {
-      if (s.masteryPercentage < 60) {
-        recommendations.push(`Cần ôn tập thêm chuyên đề "${s.subject}" (Tỷ lệ chính xác: ${s.masteryPercentage}%).`);
-      }
-    });
-
-    if (unansweredCount > 0) {
-      recommendations.push(`Bạn còn ${unansweredCount} câu chưa kịp trả lời. Hãy rèn luyện kỹ năng phân bổ thời gian.`);
-    }
-
-    if (attempt.violations.length > 0) {
-      recommendations.push(`Hệ thống ghi nhận ${attempt.violations.length} cảnh báo rời màn hình thi.`);
-    }
-
-    if (recommendations.length === 0) {
-      recommendations.push('Xuất sắc! Bạn nắm vững kiến thức toàn bộ các chủ đề trong bài thi.');
-    }
-
     return {
       attemptId: attempt.id,
+      examId: exam.id,
       examTitle: exam.title,
       totalQuestions,
       correctCount,
       wrongCount,
       unansweredCount,
+      score10,
       scorePercentage,
+      passed: score10 >= FE_PASS_THRESHOLD,
+      safePass: score10 >= FE_SAFE_PASS_THRESHOLD,
       totalTimeSpentSeconds,
       averageTimePerQuestion,
-      subjectRadar,
-      timeDistribution,
-      violations: attempt.violations,
-      recommendations,
+      wrongQuestionIndices,
+      unansweredQuestionIndices,
+      missedQuestionIndices,
+      flaggedQuestionIndices: [...(attempt.flaggedQuestions || [])],
     };
   }
 
   /**
-   * Render Subject Mastery Radar Chart
+   * Records answered question outcomes from a completed attempt into Dexie `questionMastery`.
+   * Links retry sessions back to `exam.sourceExamId` so clearing wrong questions updates the source exam's Mastery %.
    */
-  public renderRadarChart(canvas: HTMLCanvasElement, skills: SubjectSkillMastery[]): void {
-    if (this.radarChartInstance) {
-      this.radarChartInstance.destroy();
-      this.radarChartInstance = null;
+  public async recordAttemptMastery(exam: Exam, attempt: ExamAttempt): Promise<ExamMasteryStats> {
+    const targetExamId = exam.sourceExamId || exam.id;
+    const existingList = await localDB.getQuestionMasteryByExam(targetExamId);
+    const existingMap = new Map<string, QuestionMasteryRecord>(
+      existingList.map((r) => [r.questionId, r])
+    );
+
+    const timestamp = attempt.submittedAt || Date.now();
+    const updatedRecords: QuestionMasteryRecord[] = [];
+
+    exam.questions.forEach((q, idx) => {
+      const selected = attempt.answers[idx] || [];
+      const shortVal = attempt.shortAnswers?.[idx];
+      if (!isQuestionAnswered(q, selected, shortVal)) return;
+
+      const isCorrect = isQuestionCorrect(q, selected, shortVal);
+      const next = applyQuestionMasteryOutcome(
+        existingMap.get(q.id),
+        targetExamId,
+        q.id,
+        isCorrect,
+        timestamp
+      );
+      existingMap.set(q.id, next);
+      updatedRecords.push(next);
+    });
+
+    if (updatedRecords.length > 0) {
+      await localDB.bulkPutQuestionMastery(updatedRecords);
     }
 
-    const labels = skills.length > 0 ? skills.map((s) => s.subject) : ['Tổng quát'];
-    const data = skills.length > 0 ? skills.map((s) => s.masteryPercentage) : [100];
-
-    this.radarChartInstance = new Chart(canvas, {
-      type: 'radar',
-      data: {
-        labels,
-        datasets: [
-          {
-            label: 'Độ thành thạo (%)',
-            data,
-            fill: true,
-            backgroundColor: 'rgba(74, 155, 201, 0.25)',
-            borderColor: '#4a9bc9',
-            pointBackgroundColor: '#4a9bc9',
-            pointBorderColor: '#ffffff',
-            pointHoverBackgroundColor: '#ffffff',
-            pointHoverBorderColor: '#4a9bc9',
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {
-          r: {
-            angleLines: { color: 'rgba(188, 226, 245, 0.4)' },
-            grid: { color: 'rgba(188, 226, 245, 0.4)' },
-            pointLabels: {
-              font: { size: 12, weight: 'bold', family: 'Nunito, sans-serif' },
-              color: '#2a4a5a',
-            },
-            suggestedMin: 0,
-            suggestedMax: 100,
-          },
-        },
-        plugins: {
-          legend: { display: false },
-        },
-      },
-    });
+    const parentExam = (await localDB.getExamById(targetExamId)) || exam;
+    return computeExamMasteryStats(parentExam, Array.from(existingMap.values()));
   }
 
   /**
-   * Render Question Time Distribution Bar Chart
+   * Returns mastery stats for every exam in the provided list.
    */
-  public renderTimeDistributionChart(canvas: HTMLCanvasElement, times: QuestionTimeAnalysis[]): void {
-    if (this.timeChartInstance) {
-      this.timeChartInstance.destroy();
-      this.timeChartInstance = null;
+  public async getExamMasteryStatsMap(exams: Exam[]): Promise<Map<string, ExamMasteryStats>> {
+    const allRecords = await localDB.getAllQuestionMastery();
+    const byExam = new Map<string, QuestionMasteryRecord[]>();
+    for (const r of allRecords) {
+      const arr = byExam.get(r.examId);
+      if (arr) arr.push(r);
+      else byExam.set(r.examId, [r]);
     }
 
-    const labels = times.map((t) => `C${t.questionIndex}`);
-    const data = times.map((t) => t.timeSpentSeconds);
-    const backgroundColors = times.map((t) => (t.isCorrect ? 'rgba(93, 190, 138, 0.75)' : 'rgba(239, 68, 68, 0.75)'));
-
-    this.timeChartInstance = new Chart(canvas, {
-      type: 'bar',
-      data: {
-        labels,
-        datasets: [
-          {
-            label: 'Thời gian (giây)',
-            data,
-            backgroundColor: backgroundColors,
-            borderRadius: 6,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {
-          x: {
-            grid: { display: false },
-            ticks: { font: { size: 11, family: 'Nunito, sans-serif' } },
-          },
-          y: {
-            title: { display: true, text: 'Giây / câu' },
-            ticks: { font: { size: 11, family: 'Nunito, sans-serif' } },
-          },
-        },
-        plugins: {
-          legend: { display: false },
-        },
-      },
-    });
+    const statsMap = new Map<string, ExamMasteryStats>();
+    for (const exam of exams) {
+      const records = byExam.get(exam.id) || [];
+      statsMap.set(exam.id, computeExamMasteryStats(exam, records));
+    }
+    return statsMap;
   }
 
   /**
-   * Build Unicode Vietnamese + KaTeX Printable A4 Report HTML (replaces ASCII-stripped jsPDF)
+   * Fetch completed score history for a specific exam or across all exams.
    */
-  public buildPrintableReportHtml(exam: Exam, report?: ExamAnalyticsReport): string {
-    const questionsHtml = (exam.questions || [])
-      .map((q, idx) => {
-        const optsHtml = (q.options || [])
-          .map((opt, oIdx) => {
-            const letter = String.fromCharCode(65 + oIdx);
-            const isAns = q.correctAnswer?.includes(oIdx);
-            return `<li style="margin: 3px 0; ${isAns ? 'font-weight:700; color:#15803d;' : ''}">${letter}. ${escapeHtml(opt)}${isAns ? ' ✓' : ''}</li>`;
-          })
-          .join('');
-        return `
-          <div style="margin-bottom: 14px; page-break-inside: avoid;">
-            <div style="font-weight: 700;">Câu ${idx + 1}: ${escapeHtml(q.text)}</div>
-            ${optsHtml ? `<ul style="list-style:none; padding-left: 14px; margin: 4px 0;">${optsHtml}</ul>` : ''}
-            ${q.shortAnswerKey ? `<div style="color:#15803d; font-size:0.9rem;">Đáp án: ${escapeHtml(q.shortAnswerKey)}</div>` : ''}
-          </div>
-        `;
-      })
-      .join('');
-
-    const summaryHtml = report
-      ? `<div style="border:1px solid #cbd5e1; border-radius:8px; padding:12px 16px; margin-bottom:18px; background:#f8fafc;">
-           <strong>Kết quả:</strong> ${report.scorePercentage}/100 điểm • Đúng ${report.correctCount}/${report.totalQuestions} câu • Thời gian: ${Math.round(report.totalTimeSpentSeconds / 60)} phút • Vi phạm: ${report.violations.length}
-         </div>`
-      : '';
-
-    return `<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="UTF-8" />
-  <title>${escapeHtml(exam.title)} - Báo cáo OmniQuiz</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.0/dist/katex.min.css">
-  <style>
-    @page { size: A4; margin: 16mm; }
-    body { font-family: 'Nunito', 'Segoe UI', Arial, sans-serif; color: #0f172a; line-height: 1.5; font-size: 11pt; }
-    h1 { font-size: 16pt; text-align: center; margin-bottom: 6px; }
-    .meta { text-align: center; color: #475569; margin-bottom: 16px; font-size: 10pt; }
-  </style>
-</head>
-<body>
-  <h1>PHIẾU BÀI THI & BÁO CÁO KẾT QUẢ</h1>
-  <div class="meta">Đề thi: <strong>${escapeHtml(exam.title)}</strong> | Môn: ${escapeHtml(exam.subject)} | Thời gian: ${exam.durationMinutes} phút</div>
-  ${summaryHtml}
-  <hr style="border:none; border-top:1px solid #cbd5e1; margin: 12px 0 18px;" />
-  ${questionsHtml}
-</body>
-</html>`;
+  public async getAttemptHistory(examId?: string): Promise<ExamAttempt[]> {
+    const attempts = examId
+      ? await localDB.getAttemptsByExam(examId)
+      : await localDB.getAllAttempts();
+    return attempts.filter((a) => a.isCompleted);
   }
 
   /**
-   * Export Result & Exam to Printable Unicode PDF Document (Preserves Vietnamese accents & KaTeX)
+   * Aggregate best & latest FE scores per exam for the Lobby Library cards.
    */
-  public exportExamToPDF(exam: Exam, report?: ExamAnalyticsReport): void {
-    const html = this.buildPrintableReportHtml(exam, report);
-    if (typeof window !== 'undefined' && typeof window.open === 'function') {
-      const win = window.open('', '_blank', 'width=900,height=700');
-      if (win) {
-        win.document.open();
-        win.document.write(html);
-        win.document.close();
-        win.focus();
-        setTimeout(() => win.print(), 250);
+  public async getExamScoreStatsMap(): Promise<Map<string, ExamScoreStats>> {
+    const completed = await this.getAttemptHistory();
+    const map = new Map<string, ExamScoreStats>();
+
+    for (const att of completed) {
+      const score10 = this.extractScore10(att);
+      const ts = att.submittedAt || att.startedAt;
+      const existing = map.get(att.examId);
+      if (!existing) {
+        map.set(att.examId, {
+          examId: att.examId,
+          attemptCount: 1,
+          bestScore10: score10,
+          latestScore10: score10,
+          lastAttemptAt: ts,
+        });
+      } else {
+        existing.attemptCount += 1;
+        existing.bestScore10 = Math.max(existing.bestScore10, score10);
+        if (ts > existing.lastAttemptAt) {
+          existing.latestScore10 = score10;
+          existing.lastAttemptAt = ts;
+        }
       }
     }
-  }
 
-  public computeScoreHistogram(scores10: number[]): ScoreHistogramBin[] {
-    const bins: ScoreHistogramBin[] = [
-      { label: '0 - <2', count: 0 },
-      { label: '2 - <4', count: 0 },
-      { label: '4 - <5', count: 0 },
-      { label: '5 - <6.5', count: 0 },
-      { label: '6.5 - <8', count: 0 },
-      { label: '8 - <9', count: 0 },
-      { label: '9 - 10', count: 0 },
-    ];
-    for (const s of scores10) {
-      if (s < 2) bins[0]!.count++;
-      else if (s < 4) bins[1]!.count++;
-      else if (s < 5) bins[2]!.count++;
-      else if (s < 6.5) bins[3]!.count++;
-      else if (s < 8) bins[4]!.count++;
-      else if (s < 9) bins[5]!.count++;
-      else bins[6]!.count++;
-    }
-    return bins;
-  }
-
-  public computeTopMissedQuestions(
-    exam: Exam,
-    submissions: ClassSubmissionRecord[],
-    topN: number = 5
-  ): MissedQuestionStat[] {
-    if (submissions.length === 0) return [];
-    const stats = exam.questions.map((q, idx) => {
-      let missed = 0;
-      for (const sub of submissions) {
-        const ans = sub.answers[q.id] ?? sub.answers[idx] ?? sub.answers[q.index];
-        const graded = scoreGdpt2018Question(q, ans);
-        if (!graded.isFullyCorrect) missed++;
-      }
-      return {
-        questionIndex: idx + 1,
-        questionText: q.text,
-        missCount: missed,
-        missRatePercent: Math.round((missed / submissions.length) * 100),
-      };
-    });
-    return stats.sort((a, b) => b.missCount - a.missCount).slice(0, topN);
+    return map;
   }
 
   /**
-   * Build 3-sheet ExcelJS Workbook:
-   * 1. Bảng điểm tổng hợp
-   * 2. Chi tiết đúng/sai theo từng câu
-   * 3. Nhật ký giám sát & vi phạm
+   * Extract active wrong questions needing review.
+   * Uses `questionMastery` (where auto-cleared 2x-streak questions are removed) when present,
+   * and falls back to attempt history for exams without mastery records.
    */
-  public async buildClassGradebookWorkbook(
-    exam: Exam,
-    submissions: ClassSubmissionRecord[],
-    proctorLogs: ClassProctorLogRecord[]
-  ) {
-    const ExcelJS = (await import('exceljs')).default;
-    const wb = new ExcelJS.Workbook();
-    wb.creator = 'OmniQuiz PRO';
+  public async getWrongQuestions(examId?: string): Promise<WrongQuestionRecord[]> {
+    const masteryRecords = examId
+      ? await localDB.getQuestionMasteryByExam(examId)
+      : await localDB.getAllQuestionMastery();
 
-    // Sheet 1: Summary
-    const s1 = wb.addWorksheet('1. Bảng điểm tổng hợp');
-    s1.addRow(['STT', 'Họ và tên', 'SBD', 'Điểm (thang 10)', 'Số câu đúng', 'Tổng câu', 'Thời gian (giây)', 'Vi phạm', 'Thời điểm nộp']);
-    submissions.forEach((sub, idx) => {
-      s1.addRow([
-        idx + 1,
-        sub.candidateName,
-        sub.candidateSbd || '--',
-        sub.score,
-        sub.correctCount,
-        sub.totalQuestions,
-        sub.timeSpentSeconds,
-        sub.tabSwitches,
-        sub.submittedAt,
-      ]);
-    });
+    const examsWithMastery = new Set(masteryRecords.map((r) => r.examId));
+    const examCache = new Map<string, Exam | undefined>();
+    const wrongMap = new Map<string, WrongQuestionRecord>();
 
-    // Sheet 2: Per-question breakdown
-    const s2 = wb.addWorksheet('2. Chi tiết đúng-sai');
-    s2.addRow(['Họ và tên', 'SBD', ...exam.questions.map((_q, i) => `Câu ${i + 1}`)]);
-    submissions.forEach((sub) => {
-      const cells = exam.questions.map((q, i) => {
-        const ans = sub.answers[q.id] ?? sub.answers[i] ?? sub.answers[q.index];
-        const res = scoreGdpt2018Question(q, ans);
-        return res.isFullyCorrect ? 'Đúng' : `${res.earnedPoints}/${res.maxPoints}`;
+    const getExam = async (id: string): Promise<Exam | undefined> => {
+      if (!examCache.has(id)) {
+        examCache.set(id, await localDB.getExamById(id));
+      }
+      return examCache.get(id);
+    };
+
+    // 1. Active mastery records still needing review
+    for (const rec of masteryRecords) {
+      if (!rec.needsReview) continue;
+      const exam = await getExam(rec.examId);
+      if (!exam) continue;
+      const q = exam.questions.find((item) => item.id === rec.questionId);
+      if (!q) continue;
+
+      wrongMap.set(`${exam.id}::${q.id}`, {
+        question: structuredClone(q),
+        examId: exam.id,
+        examTitle: exam.title,
+        subject: exam.courseCode || exam.subject || 'FE',
+        userAnswers: [],
+        correctAnswers: [...q.correctAnswer],
+        failCount: Math.max(1, rec.wrongCount),
+        lastFailedAt: rec.lastAttemptedAt,
       });
-      s2.addRow([sub.candidateName, sub.candidateSbd || '--', ...cells]);
-    });
+    }
 
-    // Sheet 3: Proctoring Audit Logs
-    const s3 = wb.addWorksheet('3. Nhật ký giám sát');
-    s3.addRow(['STT', 'Thí sinh', 'Loại sự kiện', 'Chi tiết', 'Thời gian']);
-    proctorLogs.forEach((log, idx) => {
-      s3.addRow([idx + 1, log.candidateName, log.eventType, log.detail, log.occurredAt]);
-    });
+    // 2. Fallback for legacy attempts belonging to exams without mastery records yet
+    const completed = await this.getAttemptHistory(examId);
+    for (const att of completed) {
+      if (examsWithMastery.has(att.examId)) continue;
+      const exam = await getExam(att.examId);
+      if (!exam) continue;
 
-    return wb;
-  }
+      exam.questions.forEach((q, idx) => {
+        const selected = att.answers[idx] || [];
+        const shortVal = att.shortAnswers?.[idx];
+        if (!isQuestionAnswered(q, selected, shortVal)) return;
 
-  public async exportClassGradebookXlsx(
-    exam: Exam,
-    submissions: ClassSubmissionRecord[],
-    proctorLogs: ClassProctorLogRecord[]
-  ): Promise<void> {
-    const wb = await this.buildClassGradebookWorkbook(exam, submissions, proctorLogs);
-    const buffer = await wb.xlsx.writeBuffer();
-    const blob = new Blob([buffer], {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${(exam.title || 'Bang_Diem').replace(/\s+/g, '_')}_Azota_3Sheets.xlsx`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  }
+        if (!isQuestionCorrect(q, selected, shortVal)) {
+          const key = `${exam.id}::${q.id || idx}`;
+          const prev = wrongMap.get(key);
+          const ts = att.submittedAt || att.startedAt;
+          if (prev) {
+            prev.failCount += 1;
+            prev.userAnswers = selected;
+            prev.lastFailedAt = Math.max(prev.lastFailedAt, ts);
+          } else {
+            wrongMap.set(key, {
+              question: structuredClone(q),
+              examId: exam.id,
+              examTitle: exam.title,
+              subject: exam.courseCode || exam.subject || 'FE',
+              userAnswers: selected,
+              correctAnswers: [...q.correctAnswer],
+              failCount: 1,
+              lastFailedAt: ts,
+            });
+          }
+        }
+      });
+    }
 
-  /**
-   * Export CSV Gradebook
-   */
-  public exportCSVGradebook(report: ExamAnalyticsReport): void {
-    const escapeCell = (val: string) => `"${sanitizeCsvCell(val).replace(/"/g, '""')}"`;
-    const rows = [
-      ['Câu số', 'Thời gian làm (giây)', 'Kết quả', 'Độ khó'],
-      ...report.timeDistribution.map((t) => [
-        t.questionIndex.toString(),
-        t.timeSpentSeconds.toString(),
-        t.isCorrect ? 'ĐÚNG' : 'SAI',
-        escapeCell(t.difficulty || 'Bình thường'),
-      ]),
-    ];
-
-    const csvContent = '\uFEFF' + rows.map((e) => e.join(',')).join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `${report.examTitle.replace(/\s+/g, '_')}_Bang_Diem.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    return Array.from(wrongMap.values()).sort(
+      (a, b) => b.failCount - a.failCount || b.lastFailedAt - a.lastFailedAt
+    );
   }
 
   /**
-   * Export Full Review JSON Package
+   * Build a consolidated retry Exam from historical wrong questions.
    */
-  public exportJSONReview(exam: Exam, attempt: ExamAttempt, report: ExamAnalyticsReport): void {
-    const data = {
-      version: '2.5.0',
-      exportedAt: new Date().toISOString(),
-      exam,
-      attempt,
-      report,
+  public createRetryExamFromHistory(records: WrongQuestionRecord[], titleSuffix = 'Tổng hợp'): Exam | null {
+    if (records.length === 0) return null;
+    const now = new Date().toISOString();
+    const questions: Question[] = records.map((r, idx) => ({
+      ...structuredClone(r.question),
+      index: idx + 1,
+    }));
+
+    const uniqueExamIds = Array.from(new Set(records.map((r) => r.examId)));
+
+    return {
+      id: `retry_history_${Date.now()}`,
+      sourceExamId: uniqueExamIds.length === 1 ? uniqueExamIds[0] : undefined,
+      title: `Ôn lại câu sai — ${titleSuffix} (${questions.length} câu)`,
+      description: `Tổng hợp ${questions.length} câu hỏi bạn từng làm sai.`,
+      durationMinutes: Math.max(10, Math.ceil(questions.length * 1.2)),
+      totalQuestions: questions.length,
+      subject: records[0]?.subject || 'FE',
+      sourceType: 'retry',
+      createdAt: now,
+      updatedAt: now,
+      questions,
     };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `${exam.title.replace(/\s+/g, '_')}_Review.json`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+  }
+
+  private extractScore10(att: ExamAttempt): number {
+    if (typeof att.score10 === 'number') return att.score10;
+    if (typeof att.score === 'number') {
+      const total = att.totalScore || 10;
+      if (total === 10) return Math.round(att.score * 100) / 100;
+      return Math.round((att.score / total) * 1000) / 100;
+    }
+    return 0;
   }
 }
 

@@ -1,11 +1,8 @@
-# robots.txt for OmniQuiz PRO - Multi-Subject CBT Platform
-# https://omniquiz.app/
+# robots.txt for OmniQuiz FE - FPT University Final Exam Practice Tool
+# https://omni-quiz-fawn.vercel.app/
 
 User-agent: *
 Allow: /
-Disallow: /api/
-Disallow: /data/
 Disallow: /tests/
 
-# Sitemap location
-Sitemap: https://omniquiz.app/sitemap.xml
+Sitemap: https://omni-quiz-fawn.vercel.app/sitemap.xml

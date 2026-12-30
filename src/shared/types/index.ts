@@ -1,22 +1,9 @@
 /**
- * OmniQuiz PRO - Core Domain Types & Interfaces
- * Strictly Typed (Zero `any`, Zero Placeholder)
+ * src/shared/types/index.ts - Core Domain Types for OmniQuiz FE (FPT University)
+ * Strictly typed, local-first, lean architecture.
  */
 
-export type QuestionType =
-  | 'single'
-  | 'multiple'
-  | 'true_false'
-  | 'fill_in'
-  | 'multiple_choice'
-  | 'true_false_group'
-  | 'short_answer';
-
-export interface TrueFalseSubItem {
-  id: 'a' | 'b' | 'c' | 'd';
-  text: string;
-  isCorrect: boolean;
-}
+export type QuestionType = 'single' | 'multiple' | 'true_false' | 'short_answer';
 
 export interface Question {
   id: string;
@@ -25,17 +12,14 @@ export interface Question {
   type: QuestionType;
   options: string[];
   correctAnswer: number[];
+  /** Optional expected number of selections for multi-select FE questions (e.g. "Choose 2 answers") */
+  expectedAnswerCount?: number;
   shortAnswerKey?: string;
-  subItems?: TrueFalseSubItem[];
   explanation?: string;
-  passage?: string; // Reading comprehension passage for Split View
+  passage?: string;
   subject?: string;
-  difficulty?: 'easy' | 'medium' | 'hard';
-  points?: number;
-  chapter?: string;
-  cognitiveLevel?: 'NB' | 'TH' | 'VD' | 'VDC';
-  imageUrl?: string; // Auto-cropped diagram or vector from document
-  mediaUrl?: string; // Image pasted via Ctrl+V or attached
+  imageUrl?: string;
+  mediaUrl?: string;
   codeSnippet?: {
     code: string;
     language: string;
@@ -43,74 +27,52 @@ export interface Question {
   rawText?: string;
 }
 
+export type ExamSourceType =
+  | 'docx'
+  | 'pdf'
+  | 'txt'
+  | 'csv'
+  | 'tsv'
+  | 'paste'
+  | 'json'
+  | 'sample'
+  | 'retry'
+  | 'studio';
+
 export interface ExamMeta {
   id: string;
+  /** Canonical parent exam ID when this exam is a retry / wrong-question practice session */
+  sourceExamId?: string;
   title: string;
   description?: string;
   durationMinutes: number;
   totalQuestions: number;
+  /** FPT course code or subject label, e.g. PRF192, PRO192, DBI202, MAD101, OSG202 */
   subject: string;
+  courseCode?: string;
+  sourceType?: ExamSourceType;
   createdAt: string;
   updatedAt: string;
-  roomCode?: string;
-  mode?: 'practice' | 'official';
-  examModeStrict?: boolean;
-  classId?: string;
-  startAt?: string;
-  endAt?: string;
-  showResultMode?: 'immediate' | 'after_end' | 'never';
-  showAnswerMode?: 'immediate' | 'after_end' | 'never';
 }
 
 export interface Exam extends ExamMeta {
   questions: Question[];
 }
 
-export type StudyMode = 'exam' | 'practice' | 'flashcard' | 'boss_raid';
+export type StudyMode = 'exam' | 'practice' | 'flashcard';
 
-export type BossId = 'calculus_demon' | 'quantum_entity' | 'omni_president';
+export type ExamSelectionMode = 'all' | 'random' | 'range';
 
-export interface BossConfig {
-  id: BossId;
-  name: string;
-  tier: 'A' | 'S' | 'SS';
-  maxHp: number;
-  expMultiplier: number;
-  avatar: string;
-  description: string;
-  titleAwarded: string;
+export interface ExamSliceConfig {
+  selectionMode: ExamSelectionMode;
+  randomCount?: number;
+  rangeStart?: number; // 1-indexed inclusive
+  rangeEnd?: number; // 1-indexed inclusive
+  shuffleQuestions?: boolean;
+  shuffleOptions?: boolean;
 }
 
-export interface BossBattleState {
-  boss: BossConfig;
-  bossCurrentHp: number;
-  studentHearts: number;
-  studentMaxHearts: number;
-  combo: number;
-  maxCombo: number;
-  damageDealt: number;
-  isDefeated: boolean;
-  totalQuestions: number;
-}
-
-export type QuestionCardStatus = 'unanswered' | 'answered' | 'flagged' | 'current' | 'eliminated';
-
-export type ViolationType =
-  | 'fullscreen_exit'
-  | 'tab_blur'
-  | 'visibility_hidden'
-  | 'key_violation'
-  | 'context_menu'
-  | 'copy_paste_attempt'
-  | 'dev_tools';
-
-export interface ExamViolation {
-  id: string;
-  type: ViolationType;
-  timestamp: number;
-  detail: string;
-  tier: 1 | 2 | 3; // 1 = Warning Banner, 2 = Modal Pause, 3 = Auto-submit Freeze
-}
+export type QuestionCardStatus = 'unanswered' | 'answered' | 'flagged' | 'current';
 
 export interface ExamAttempt {
   id: string;
@@ -121,28 +83,49 @@ export interface ExamAttempt {
   submittedAt?: number;
   timeRemainingSeconds: number;
   totalDurationSeconds: number;
-  answers: Record<number, number[]>; // questionIndex -> selected Option Indices
-  trueFalseAnswers?: Record<number, Record<'a' | 'b' | 'c' | 'd', boolean | null>>;
+  answers: Record<number, number[]>; // 0-based question index -> selected option indices (0..5 for A..F)
   shortAnswers?: Record<number, string>;
-  flaggedQuestions: number[]; // question indices
-  eliminatedOptions: Record<number, number[]>; // questionIndex -> eliminated option indices
-  violations: ExamViolation[];
+  flaggedQuestions: number[]; // 0-based question indices
+  eliminatedOptions: Record<number, number[]>;
   isCompleted: boolean;
+  /** FE 10-point scale score (0.00 - 10.00) */
   score?: number;
+  /** Legacy compatibility: total score scale (10) */
   totalScore?: number;
+  score10?: number;
+  scorePercentage?: number;
+  correctCount?: number;
+  wrongCount?: number;
+  unansweredCount?: number;
+  passed?: boolean;
   accuracy?: number;
-  timeSpentPerQuestion: Record<number, number>; // questionIndex -> seconds
-  feedbackSummary?: string;
+  timeSpentPerQuestion: Record<number, number>;
 }
 
-/**
- * SuperMemo 2 (SM-2) Spaced Repetition Algorithm Types
- */
+export interface ExamResultSummary {
+  attemptId: string;
+  examId: string;
+  examTitle: string;
+  totalQuestions: number;
+  correctCount: number;
+  wrongCount: number;
+  unansweredCount: number;
+  /** Score on FE 10.00 scale */
+  score10: number;
+  scorePercentage: number;
+  /** FPT FE passing threshold: >= 4.00 */
+  passed: boolean;
+  /** Safe passing margin: >= 5.00 */
+  safePass: boolean;
+  totalTimeSpentSeconds: number;
+  averageTimePerQuestion: number;
+  wrongQuestionIndices: number[];
+  unansweredQuestionIndices: number[];
+  missedQuestionIndices: number[];
+  flaggedQuestionIndices: number[];
+}
+
 export type SM2Rating = 0 | 1 | 2 | 3 | 4 | 5;
-// 0, 1, 2 = Again (Blackout/Wrong)
-// 3 = Hard
-// 4 = Good
-// 5 = Easy
 
 export interface FlashcardItem {
   id: string;
@@ -151,9 +134,9 @@ export interface FlashcardItem {
   back: string;
   explanation?: string;
   repetitions: number;
-  interval: number; // in days
-  easeFactor: number; // default 2.5
-  dueDate: number; // timestamp
+  interval: number;
+  easeFactor: number;
+  dueDate: number;
   lastReviewedAt?: number;
   history: Array<{
     reviewedAt: number;
@@ -162,82 +145,7 @@ export interface FlashcardItem {
   }>;
 }
 
-/**
- * Realtime Multiplayer PIN Room Types
- */
-export interface RoomParticipant {
-  id: string;
-  name: string;
-  joinedAt: number;
-  progress: number; // percentage 0 - 100
-  currentQuestion: number;
-  score?: number;
-  submitted: boolean;
-  submittedAt?: number;
-}
-
-export interface RoomSession {
-  pin: string; // 6 digits
-  hostId: string;
-  hostName: string;
-  examId: string;
-  examTitle: string;
-  status: 'waiting' | 'in_progress' | 'finished';
-  createdAt: string;
-  startedAt?: string;
-  questions?: Question[];
-  participants: Record<string, RoomParticipant>;
-}
-
-/**
- * Post-Exam Analytics & Radar Chart Data
- */
-export interface SubjectSkillMastery {
-  subject: string;
-  correct: number;
-  total: number;
-  masteryPercentage: number;
-}
-
-export interface QuestionTimeAnalysis {
-  questionIndex: number;
-  timeSpentSeconds: number;
-  isCorrect: boolean;
-  difficulty?: 'easy' | 'medium' | 'hard';
-}
-
-export interface ExamAnalyticsReport {
-  attemptId: string;
-  examTitle: string;
-  totalQuestions: number;
-  correctCount: number;
-  wrongCount: number;
-  unansweredCount: number;
-  scorePercentage: number;
-  totalTimeSpentSeconds: number;
-  averageTimePerQuestion: number;
-  subjectRadar: SubjectSkillMastery[];
-  timeDistribution: QuestionTimeAnalysis[];
-  violations: ExamViolation[];
-  recommendations: string[];
-}
-
-/**
- * Authentication & Profiles
- */
-export interface UserProfile {
-  id: string;
-  email: string;
-  name: string;
-  role: 'student' | 'teacher' | 'admin';
-  avatarUrl?: string;
-  createdAt: string;
-}
-
-/**
- * Worker Parser Messages
- */
-export type ParserFileType = 'pdf' | 'docx' | 'txt' | 'auto';
+export type ParserFileType = 'pdf' | 'docx' | 'txt' | 'csv' | 'tsv' | 'json' | 'auto';
 
 export interface ParserWorkerPayload {
   fileBuffer: ArrayBuffer;
@@ -256,10 +164,35 @@ export interface ParserWorkerResult {
   success: boolean;
   examTitle: string;
   description?: string;
+  courseCode?: string;
   durationMinutes?: number;
   questions: Question[];
   warnings?: ParserWarning[];
   rawExtractedText?: string;
-  diagramBlobs?: Record<string, string>; // questionId -> base64/blob string
+  diagramBlobs?: Record<string, string>;
   error?: string;
+}
+
+export interface QuestionMasteryRecord {
+  /** Composite key: `${examId}::${questionId}` */
+  id: string;
+  examId: string;
+  questionId: string;
+  correctStreak: number;
+  wrongCount: number;
+  correctCount: number;
+  /** True once answered wrong and not yet answered right 2 consecutive times */
+  needsReview: boolean;
+  /** True when answered right >= 1 time and not currently needing review */
+  mastered: boolean;
+  lastAttemptedAt: number;
+}
+
+export interface ExamMasteryStats {
+  examId: string;
+  totalQuestions: number;
+  masteredCount: number;
+  masteryPercent: number;
+  wrongQuestionIds: string[];
+  wrongCount: number;
 }

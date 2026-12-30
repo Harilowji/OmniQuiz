@@ -1,82 +1,29 @@
-/**
- * @vitest-environment jsdom
- * tests/unit/pwa-offline.test.ts
- * Verifies PWA offline indicator UI state, browser event listeners, and offline fixture fallback.
- */
+import { describe, it, expect } from 'vitest';
+import { getPreloadedSampleExams, getSampleExamByKey, detectFptCourseCode } from '../../src/shared/sample-banks';
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { OmniQuizApp } from '../../src/app/main';
-import { getPreloadedSampleExams } from '../../src/shared/sample-banks';
-
-describe('PWA Offline & Network Resilience', () => {
-  let app: OmniQuizApp;
-  let badgeEl: HTMLElement;
-  let textEl: HTMLElement;
-
-  beforeEach(() => {
-    document.body.innerHTML = `
-      <div id="offline-indicator-badge" class="offline-indicator-badge" style="display: none;">
-        <span class="offline-dot"></span>
-        <span id="offline-indicator-text">Đã kết nối</span>
-      </div>
-    `;
-
-    badgeEl = document.getElementById('offline-indicator-badge')!;
-    textEl = document.getElementById('offline-indicator-text')!;
-    app = new OmniQuizApp();
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    document.body.innerHTML = '';
-  });
-
-  it('should display offline warning badge when window fires "offline" event', () => {
-    app.setupNetworkMonitoring();
-
-    // Trigger offline event
-    window.dispatchEvent(new Event('offline'));
-
-    expect(badgeEl.style.display).toBe('inline-flex');
-    expect(badgeEl.classList.contains('is-offline')).toBe(true);
-    expect(badgeEl.classList.contains('is-online')).toBe(false);
-    expect(textEl.textContent).toContain('Ngoại tuyến');
-  });
-
-  it('should switch badge to online connected state when window fires "online" event', () => {
-    app.setupNetworkMonitoring();
-
-    // First go offline
-    window.dispatchEvent(new Event('offline'));
-    expect(badgeEl.classList.contains('is-offline')).toBe(true);
-
-    // Then reconnect
-    window.dispatchEvent(new Event('online'));
-
-    expect(badgeEl.classList.contains('is-online')).toBe(true);
-    expect(badgeEl.classList.contains('is-offline')).toBe(false);
-    expect(textEl.textContent).toContain('Đã kết nối');
-  });
-
-  it('should have all 9 standardized multi-subject exam fixtures available for 100% offline access', async () => {
+describe('Offline FPT FE Sample Banks & Course Code Detection', () => {
+  it('loads built-in FPT FE sample exams (PRF192 & DBI202) offline', async () => {
     const samples = await getPreloadedSampleExams();
-    expect(samples.length).toBe(9);
+    expect(samples.length).toBeGreaterThanOrEqual(2);
 
-    const subjectIds = samples.map((s) => s.id);
-    expect(subjectIds).toContain('sample_informatics_10');
-    expect(subjectIds).toContain('sample_math_50');
-    expect(subjectIds).toContain('sample_sat_math');
-    expect(subjectIds).toContain('sample_chem_12');
-    expect(subjectIds).toContain('sample_physics_12');
-    expect(subjectIds).toContain('sample_english_thpt');
-    expect(subjectIds).toContain('sample_social_12');
-    expect(subjectIds).toContain('sample_quick_5');
-    expect(subjectIds).toContain('sample_chem_40_pdf');
+    const prf = await getSampleExamByKey('fe_sample_prf192');
+    expect(prf).toBeDefined();
+    expect(prf!.courseCode).toBe('PRF192');
+    expect(prf!.questions).toHaveLength(15);
+    // Contains multi-select A-F and C code snippets
+    expect(prf!.questions.some((q) => q.type === 'multiple' && q.options.length >= 5)).toBe(true);
+    expect(prf!.questions.some((q) => Boolean(q.codeSnippet?.code))).toBe(true);
 
-    // Verify all fixtures contain non-empty questions
-    samples.forEach((exam) => {
-      expect(exam.questions.length).toBeGreaterThan(0);
-      expect(exam.totalQuestions).toBe(exam.questions.length);
-    });
+    const dbi = await getSampleExamByKey('fe_sample_dbi202');
+    expect(dbi).toBeDefined();
+    expect(dbi!.courseCode).toBe('DBI202');
+    expect(dbi!.questions).toHaveLength(10);
+  });
+
+  it('auto-detects FPT University course codes from filenames and titles', () => {
+    expect(detectFptCourseCode('PRF192_FE_SP26.docx')).toBe('PRF192');
+    expect(detectFptCourseCode('On tap NWC203c Final.pdf')).toBe('NWC203c');
+    expect(detectFptCourseCode('SWE201c Source 300 cau.txt')).toBe('SWE201c');
+    expect(detectFptCourseCode('Ôn Tập Tổng Hợp Môn PRF - Studocu.pdf')).toBe('PRF192');
   });
 });

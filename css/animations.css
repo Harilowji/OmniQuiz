@@ -1,29 +1,14 @@
-/* animations.css - High-Performance Clean Micro-interactions (CBT Instant Response) */
+/* css/animations.css — Subtle, Zero-Bloat Transitions */
 
-/* Fast modal fade/pop */
-@keyframes modalPop {
-    0% { transform: scale(0.97); opacity: 0; }
-    100% { transform: scale(1); opacity: 1; }
+@keyframes pulseHighlight {
+  0%, 100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  50% {
+    box-shadow: 0 0 0 3px var(--warning-border);
+  }
 }
 
-/* Slide drawer for mobile question palette */
-@keyframes slideUpDrawer {
-    0% { transform: translateY(100%); opacity: 0.8; }
-    100% { transform: translateY(0); opacity: 1; }
-}
-
-.modal-content {
-    animation: modalPop 0.15s ease;
-}
-
-/* Confetti Canvas */
-#confetti-canvas {
-    position: fixed;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    max-width: 100%;
-    pointer-events: none !important;
-    z-index: 9999;
-    display: none;
+.card-highlight-pulse {
+  animation: pulseHighlight 0.65s ease 2;
 }

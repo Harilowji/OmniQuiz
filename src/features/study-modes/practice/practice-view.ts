@@ -1,152 +1,245 @@
 /**
- * src/features/study-modes/practice/practice-view.ts - Interactive Practice Mode
- * Features: Instant feedback, Detailed Explanations, and Elimination / Strikethrough Tool.
+ * src/features/study-modes/practice/practice-view.ts
+ * High-Speed FPT FE Practice ("Cày Source") Mode:
+ * - Instant right/wrong feedback & explanation reveal
+ * - Supports A–F single & multi-select (auto-checks single choice immediately; checks multi-select once expected count selected or via "Kiểm tra" button)
+ * - Fast keyboard flow: 1–6 / A–F to answer, Enter / Space to jump to next question
+ * - Option strikethrough elimination tool
  */
 
 import type { Exam, Question } from '../../../shared/types';
 import { examStateMachine } from '../../exam-engine/exam-state-machine';
 import { questionNavigator } from '../../exam-engine/question-navigator';
+import { isQuestionCorrect } from '../../analytics/analytics-service';
 import { KaTeXRenderer } from '../../../shared/renderers/katex';
 import { CodeRenderer } from '../../../shared/renderers/code';
-import { sanitizeHtml } from '../../../shared/security/sanitizer';
-import { animeMascot } from '../../mascot/anime-mascot';
-import { guildCardManager } from '../../gamification/guild-card';
+import { escapeHtml, sanitizeHtml, sanitizeSafeUrl } from '../../../shared/security/sanitizer';
 
 export class PracticeView {
   private exam: Exam | null = null;
   private container: HTMLElement | null = null;
-  private isEliminateMode: boolean = false;
-  private processedQuestions = new Set<number>();
+  private activeIndex: number = 0;
+  private layoutMode: 'single' | 'list' = 'single';
+  private checkedQuestions = new Set<number>();
   private unbindTouchSwipe: (() => void) | null = null;
 
-  constructor() {}
-
-  public init(exam: Exam, containerId: string = 'practice-view-container'): void {
+  public init(exam: Exam, containerId: string = 'practice-container'): void {
     this.exam = exam;
     this.container = document.getElementById(containerId);
-    this.isEliminateMode = false;
-    this.processedQuestions.clear();
+    this.activeIndex = 0;
+    this.layoutMode = 'single';
+    this.checkedQuestions.clear();
 
     questionNavigator.init(exam.questions.length, {
-      onQuestionSelect: (idx) => this.highlightActiveQuestion(idx),
+      spaceAdvancesQuestion: true,
+      onQuestionSelect: (idx) => {
+        this.activeIndex = idx;
+        if (this.layoutMode === 'single') {
+          this.render();
+          if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
+        } else {
+          this.highlightActiveQuestion(idx);
+        }
+      },
       onOptionToggle: (qIdx, optIdx) => {
-        examStateMachine.selectAnswer(qIdx, optIdx);
-        this.render();
+        this.handleOptionSelect(qIdx, optIdx);
       },
       onFlagToggle: (qIdx) => {
         examStateMachine.toggleFlag(qIdx);
         this.render();
-        const attempt = examStateMachine.getAttempt();
-        const flaggedCount = attempt?.flaggedQuestions.length || 0;
-        const fltFlagged = document.getElementById('flt-flagged');
-        if (fltFlagged) {
-          fltFlagged.textContent = `Cần xem 🚩 (${flaggedCount})`;
-        }
-        const app = (window as unknown as { OmniQuizAppInstance?: { syncQuestionPaletteAndCounters: () => void } }).OmniQuizAppInstance;
-        app?.syncQuestionPaletteAndCounters();
       },
       onEliminateToggle: (qIdx, optIdx) => {
         examStateMachine.toggleEliminateOption(qIdx, optIdx);
         this.render();
+      },
+      onNextShortcut: () => {
+        if (this.activeIndex < (this.exam?.questions.length ?? 0) - 1) {
+          questionNavigator.nextQuestion();
+        }
       },
     });
 
     this.render();
   }
 
+  private isMulti(q: Question): boolean {
+    return q.type === 'multiple' || (q.expectedAnswerCount ?? 1) > 1 || q.correctAnswer.length > 1;
+  }
+
+  private handleOptionSelect(qIdx: number, optIdx: number): void {
+    if (!this.exam) return;
+    const q = this.exam.questions[qIdx];
+    if (!q) return;
+
+    examStateMachine.selectAnswer(qIdx, optIdx);
+    const attempt = examStateMachine.getAttempt();
+    const selected = attempt?.answers[qIdx] || [];
+
+    if (!this.isMulti(q)) {
+      this.checkedQuestions.add(qIdx);
+    } else {
+      const expected = q.expectedAnswerCount || q.correctAnswer.length;
+      if (expected > 1 && selected.length >= expected) {
+        this.checkedQuestions.add(qIdx);
+      }
+    }
+    this.render();
+  }
+
   private highlightActiveQuestion(index: number): void {
     document.querySelectorAll('.question-block').forEach((el) => el.classList.remove('active-focus'));
-    const target = document.getElementById(`q-card-${index}`);
-    target?.classList.add('active-focus');
+    document.getElementById(`q-card-${index}`)?.classList.add('active-focus');
 
     document.querySelectorAll('.palette-btn').forEach((b) => b.classList.remove('active-current'));
-    const paletteBtn = document.getElementById(`palette-btn-${index}`);
-    paletteBtn?.classList.add('active-current');
+    document.getElementById(`palette-btn-${index}`)?.classList.add('active-current');
   }
 
-  public toggleEliminateMode(): boolean {
-    this.isEliminateMode = !this.isEliminateMode;
-    const btn = document.getElementById('btn-toggle-eliminate');
-    btn?.classList.toggle('active', this.isEliminateMode);
-    return this.isEliminateMode;
+  private renderQuestionStem(q: Question): string {
+    const hasMarkdownCode = /```[\s\S]*?```/.test(q.text);
+    const baseText = KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(q.text));
+    const extraCode =
+      !hasMarkdownCode && q.codeSnippet?.code
+        ? CodeRenderer.renderCodeBlock(q.codeSnippet.code, q.codeSnippet.language || 'c')
+        : '';
+    const safeImg = sanitizeSafeUrl(q.mediaUrl || q.imageUrl || '');
+    const imgHtml = safeImg
+      ? `<div class="q-image-wrap"><img src="${escapeHtml(safeImg)}" alt="Minh họa câu hỏi" class="q-diagram-img" loading="lazy" /></div>`
+      : '';
+    return `${baseText}${extraCode}${imgHtml}`;
   }
 
-  public render(): void {
-    if (!this.container || !this.exam) return;
-
+  private renderCard(q: Question, idx: number): string {
     const attempt = examStateMachine.getAttempt();
-    const answers = attempt?.answers || {};
-    const eliminated = attempt?.eliminatedOptions || {};
+    const selected = attempt?.answers[idx] || [];
+    const eliminated = attempt?.eliminatedOptions[idx] || [];
+    const isFlagged = attempt?.flaggedQuestions.includes(idx) || false;
+    const isMulti = this.isMulti(q);
+    const expectedCount = q.expectedAnswerCount || (q.correctAnswer.length > 1 ? q.correctAnswer.length : undefined);
 
-    const questionsHtml = this.exam.questions
-      .map((q: Question, idx: number) => {
-        const selected = answers[idx] || [];
-        const qEliminated = eliminated[idx] || [];
-        const isAnswered = selected.length > 0;
+    const isRevealed = this.checkedQuestions.has(idx) || (!isMulti && selected.length > 0);
+    const isCorrect = isRevealed && isQuestionCorrect(q, selected);
 
-        const renderedQuestion = KaTeXRenderer.renderTextWithMath(
-          CodeRenderer.parseMarkdownCodeBlocks(q.text)
-        );
+    const optionsHtml = q.options
+      .map((optText: string, optIdx: number) => {
+        const isSel = selected.includes(optIdx);
+        const isElim = eliminated.includes(optIdx);
+        const isOptCorrect = q.correctAnswer.includes(optIdx);
 
-        const optionsHtml = q.options
-          .map((optText: string, optIdx: number) => {
-            const isSel = selected.includes(optIdx);
-            const isElim = qEliminated.includes(optIdx);
-            const isCorrect = q.correctAnswer.includes(optIdx);
+        let stateClass = '';
+        if (isRevealed) {
+          if (isOptCorrect) stateClass = 'correct';
+          else if (isSel) stateClass = 'incorrect';
+        } else if (isSel) {
+          stateClass = 'selected';
+        }
+        if (isElim) stateClass += ' eliminated-strikethrough';
 
-            let stateClass = '';
-            if (isAnswered) {
-              if (isCorrect) stateClass = 'correct';
-              else if (isSel) stateClass = 'incorrect';
-            } else if (isSel) {
-              stateClass = 'selected';
-            }
-
-            if (isElim) stateClass += ' eliminated-strikethrough';
-
-            const optLetter = String.fromCharCode(65 + optIdx);
-            const optContent = KaTeXRenderer.renderTextWithMath(optText);
-
-            return `
-              <div class="option ${stateClass}" data-q="${idx}" data-opt="${optIdx}">
-                <div class="option-indicator">${optLetter}</div>
-                <div class="option-content">${optContent}</div>
-                <button type="button" class="btn-strikethrough" data-q="${idx}" data-opt="${optIdx}" title="Loại suy phương án">
-                  ${isElim ? '↺' : '̶S̶'}
-                </button>
-              </div>
-            `;
-          })
-          .join('');
-
-        const explanationHtml = q.explanation
-          ? KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(q.explanation))
-          : 'Không có lời giải chi tiết cho câu hỏi này.';
+        const optLetter = String.fromCharCode(65 + optIdx);
+        const optContent = KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(optText));
 
         return `
-          <div class="question-block practice-question-block" id="q-card-${idx}">
-            <div class="q-header">
-              <span class="question-title">Câu ${idx + 1}</span>
-              <span class="q-badge-type">${q.type === 'multiple' ? 'Nhiều đáp án' : 'Một đáp án'}</span>
-            </div>
-            ${q.passage ? `<div class="passage-box">${KaTeXRenderer.renderTextWithMath(q.passage)}</div>` : ''}
-            <div class="q-text">${renderedQuestion}</div>
-            <div class="options-container">${optionsHtml}</div>
-
-            <!-- Instant Feedback Box (revealed when answered) -->
-            <div class="explanation ${isAnswered ? 'show' : ''}" style="${isAnswered ? 'display: block;' : 'display: none;'}">
-              <div class="exp-header">
-                <strong>💡 Hướng dẫn & Giải thích chi tiết:</strong>
-              </div>
-              <div class="exp-body">${explanationHtml}</div>
-            </div>
+          <div class="option ${stateClass}" tabindex="0" role="button" data-q="${idx}" data-opt="${optIdx}">
+            <div class="option-indicator">${optLetter}</div>
+            <div class="option-content">${optContent}</div>
+            <button type="button" class="btn-strikethrough" data-q="${idx}" data-opt="${optIdx}" title="Gạch loại trừ">
+              ${isElim ? '↺' : '̶S̶'}
+            </button>
           </div>
         `;
       })
       .join('');
 
-    this.container.innerHTML = sanitizeHtml(questionsHtml);
+    const correctLetters = q.correctAnswer.map((i) => String.fromCharCode(65 + i)).join(', ');
+    const feedbackBanner = isRevealed
+      ? `<div class="practice-feedback-banner ${isCorrect ? 'fb-correct' : 'fb-wrong'}">
+          ${
+            isCorrect
+              ? '✓ Chính xác! Bấm Enter hoặc Space để sang câu tiếp theo.'
+              : `✗ Chưa đúng — Đáp án chuẩn: <strong>${escapeHtml(correctLetters || 'Chưa gán')}</strong>`
+          }
+        </div>`
+      : isMulti
+        ? `<div class="practice-check-row">
+            <button type="button" class="btn-action btn-primary btn-practice-check" data-check-q="${idx}">
+              ✓ Kiểm tra đáp án (${selected.length}${expectedCount ? `/${expectedCount}` : ''})
+            </button>
+          </div>`
+        : '';
+
+    const explanationHtml = q.explanation
+      ? KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(q.explanation))
+      : '';
+
+    const total = this.exam?.questions.length ?? 0;
+    const footerNav =
+      this.layoutMode === 'single'
+        ? `
+          <div class="eos-nav-footer">
+            <button type="button" class="btn-q-nav" id="btn-practice-prev" ${idx === 0 ? 'disabled' : ''}>← Trước</button>
+            <span class="q-indicator-pill">Câu ${idx + 1} / ${total} • Enter/Space để tiếp</span>
+            <button type="button" class="btn-q-nav btn-next-main" id="btn-practice-next" ${idx >= total - 1 ? 'disabled' : ''}>Tiếp →</button>
+          </div>
+        `
+        : '';
+
+    return `
+      <div class="question-block practice-question-block ${idx === this.activeIndex ? 'active-focus' : ''}" id="q-card-${idx}">
+        <div class="q-header">
+          <div class="q-header-left">
+            <span class="question-title">Câu ${idx + 1}</span>
+            <span class="q-badge-type ${isMulti ? 'badge-multi' : ''}">
+              ${isMulti ? (expectedCount ? `Chọn ${expectedCount} đáp án` : 'Chọn nhiều đáp án') : 'Cày Source'}
+            </span>
+          </div>
+          <button type="button" class="flag-btn ${isFlagged ? 'active' : ''}" data-flag-q="${idx}">
+            <span>${isFlagged ? '🚩 Đã cắm cờ' : '⚑ Cắm cờ'}</span>
+          </button>
+        </div>
+        ${q.passage ? `<div class="passage-box">${KaTeXRenderer.renderTextWithMath(q.passage)}</div>` : ''}
+        <div class="q-text">${this.renderQuestionStem(q)}</div>
+        <div class="options-container">${optionsHtml}</div>
+        ${feedbackBanner}
+        ${
+          isRevealed && explanationHtml
+            ? `<div class="explanation show" style="display: block;">
+                <div class="exp-header"><strong>💡 Giải thích chi tiết:</strong></div>
+                <div class="exp-body">${explanationHtml}</div>
+              </div>`
+            : ''
+        }
+        ${footerNav}
+      </div>
+    `;
+  }
+
+  public render(): void {
+    if (!this.container || !this.exam) return;
+
+    const topbar = `
+      <div class="eos-topbar practice-topbar">
+        <div class="eos-topbar-left">
+          <span class="eos-mode-badge badge-practice">PRACTICE DRILL</span>
+          <span class="eos-exam-title">${escapeHtml(this.exam.title)}</span>
+        </div>
+        <div class="eos-topbar-controls">
+          <button type="button" class="btn-eos-tool" id="btn-practice-layout">
+            ${this.layoutMode === 'single' ? '☰ Xem tất cả' : '▣ Từng câu'}
+          </button>
+          <button type="button" class="btn-eos-finish" id="btn-practice-finish">Tổng kết</button>
+        </div>
+      </div>
+    `;
+
+    const bodyHtml =
+      this.layoutMode === 'single'
+        ? this.exam.questions[this.activeIndex]
+          ? this.renderCard(this.exam.questions[this.activeIndex]!, this.activeIndex)
+          : ''
+        : this.exam.questions.map((q, idx) => this.renderCard(q, idx)).join('');
+
+    this.container.innerHTML = sanitizeHtml(topbar + bodyHtml);
     this.bindEvents();
+    this.highlightActiveQuestion(this.activeIndex);
   }
 
   private bindEvents(): void {
@@ -155,166 +248,56 @@ export class PracticeView {
     this.unbindTouchSwipe?.();
     this.unbindTouchSwipe = questionNavigator.bindTouchSwipe(this.container);
 
-    // Option clicks & Strikethrough clicks
+    this.container.querySelector('#btn-practice-layout')?.addEventListener('click', () => {
+      this.layoutMode = this.layoutMode === 'single' ? 'list' : 'single';
+      this.render();
+    });
+
+    this.container.querySelector('#btn-practice-finish')?.addEventListener('click', () => {
+      const finishBtn = document.getElementById('finish-btn') as HTMLButtonElement | null;
+      if (finishBtn) finishBtn.click();
+      else void examStateMachine.submit();
+    });
+
+    this.container.querySelector('#btn-practice-prev')?.addEventListener('click', () => {
+      questionNavigator.prevQuestion();
+    });
+    this.container.querySelector('#btn-practice-next')?.addEventListener('click', () => {
+      questionNavigator.nextQuestion();
+    });
+
     this.container.querySelectorAll('.option').forEach((el) => {
       el.addEventListener('click', (e) => {
         const target = e.target as HTMLElement;
         const qIdx = parseInt(el.getAttribute('data-q') || '0', 10);
         const optIdx = parseInt(el.getAttribute('data-opt') || '0', 10);
 
-        if (target.closest('.btn-strikethrough') || this.isEliminateMode) {
+        if (target.closest('.btn-strikethrough')) {
           e.stopPropagation();
           examStateMachine.toggleEliminateOption(qIdx, optIdx);
           this.render();
           return;
         }
 
-        examStateMachine.selectAnswer(qIdx, optIdx);
-        this.evaluateGamificationOnAnswer(qIdx);
+        this.handleOptionSelect(qIdx, optIdx);
+      });
+    });
+
+    this.container.querySelectorAll<HTMLButtonElement>('[data-check-q]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const qIdx = parseInt(btn.getAttribute('data-check-q') || '0', 10);
+        this.checkedQuestions.add(qIdx);
         this.render();
       });
     });
 
-    this.container.querySelectorAll('.btn-strikethrough').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const qIdx = parseInt(btn.getAttribute('data-q') || '0', 10);
-        const optIdx = parseInt(btn.getAttribute('data-opt') || '0', 10);
-        examStateMachine.toggleEliminateOption(qIdx, optIdx);
+    this.container.querySelectorAll<HTMLButtonElement>('[data-flag-q]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const qIdx = parseInt(btn.getAttribute('data-flag-q') || '0', 10);
+        examStateMachine.toggleFlag(qIdx);
         this.render();
       });
     });
-  }
-
-  private evaluateGamificationOnAnswer(qIdx: number): void {
-    if (this.processedQuestions.has(qIdx) || !this.exam) return;
-
-    const q = this.exam.questions[qIdx];
-    const attempt = examStateMachine.getAttempt();
-    const selected = attempt?.answers[qIdx] || [];
-    if (!q || selected.length === 0) return;
-
-    this.processedQuestions.add(qIdx);
-    const isCorrect =
-      q.correctAnswer.length > 0 &&
-      q.correctAnswer.every((a) => selected.includes(a)) &&
-      selected.length === q.correctAnswer.length;
-
-    if (isCorrect) {
-      animeMascot.onCorrectAnswer();
-      const { leveledUp } = guildCardManager.recordAnswer(true);
-      if (leveledUp) {
-        animeMascot.speak(
-          `🎉 Chúc mừng Senpai vừa thăng cấp lên Level ${guildCardManager.getProfile().level}! Quá xuất sắc! 👑`,
-          6000,
-          'proud'
-        );
-      }
-    } else {
-      const studentAnsText = selected.map((idx) => q.options[idx] || '').join(', ');
-      animeMascot.explainWrongAnswer(
-        q.text,
-        studentAnsText,
-        q.explanation,
-        () => this.openAiDeepExplain(q),
-        () => this.generateVariantQuestion(q)
-      );
-      guildCardManager.recordAnswer(false);
-    }
-  }
-
-  /**
-   * AI Sensei Step-by-Step Deep Explanation Dialog
-   */
-  public openAiDeepExplain(q: Question): void {
-    let modal = document.getElementById('ai-sensei-explain-modal');
-    if (!modal) {
-      modal = document.createElement('div');
-      modal.id = 'ai-sensei-explain-modal';
-      modal.style.cssText = `
-        position: fixed; inset: 0; z-index: 9998; background: rgba(9, 13, 22, 0.85);
-        backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 16px;
-      `;
-      document.body.appendChild(modal);
-    }
-
-    const renderedQuestion = sanitizeHtml(KaTeXRenderer.renderTextWithMath(q.text));
-    const renderedExplanation = sanitizeHtml(
-      q.explanation
-        ? KaTeXRenderer.renderTextWithMath(q.explanation)
-        : 'Để giải quyết câu hỏi này, bạn cần xác định bản chất hiện tượng/công thức cốt lõi và loại trừ các phương án gây nhiễu.'
-    );
-
-    modal.innerHTML = `
-      <div style="
-        background: #0f172a; border: 1px solid rgba(0, 240, 255, 0.35); border-radius: 20px;
-        width: 95%; max-width: 680px; max-height: 85vh; display: flex; flex-direction: column; overflow: hidden;
-        box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.8);
-      ">
-        <div style="padding: 16px 22px; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center;">
-          <h3 style="margin: 0; font-size: 1.15rem; color: #00f0ff; display: flex; align-items: center; gap: 8px;">
-            🌸 AI Sensei • Hướng Dẫn Giải Chi Tiết
-          </h3>
-          <button type="button" id="btn-close-ai-explain" style="background: rgba(255,255,255,0.1); color: #cbd5e1; border: none; padding: 6px 12px; border-radius: 8px; cursor: pointer;">✕</button>
-        </div>
-        <div style="padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;">
-          <div style="background: rgba(255,255,255,0.04); border-left: 3px solid #00f0ff; padding: 12px 14px; border-radius: 6px;">
-            <strong style="color: #94a3b8; font-size: 0.8rem; display: block; margin-bottom: 4px;">ĐỀ BÀI:</strong>
-            <div style="color: #f8fafc; font-size: 0.95rem;">${renderedQuestion}</div>
-          </div>
-          <div>
-            <strong style="color: #f59e0b; font-size: 0.85rem; display: flex; align-items: center; gap: 6px; margin-bottom: 6px;">
-              💡 Phân tích từng bước từ AI Sensei:
-            </strong>
-            <div style="background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 12px; padding: 14px; color: #e2e8f0; line-height: 1.6; font-size: 0.92rem;">
-              ${renderedExplanation}
-            </div>
-          </div>
-          <div style="background: rgba(34, 197, 94, 0.08); border: 1px solid rgba(34, 197, 94, 0.3); border-radius: 10px; padding: 12px; font-size: 0.85rem; color: #86efac;">
-            🎯 <strong>Mẹo thi cử của Sensei:</strong> Luôn đọc kỹ điều kiện đề bài, chú ý các từ phủ định hoặc đơn vị đo lường trước khi chọn đáp án!
-          </div>
-        </div>
-      </div>
-    `;
-
-    modal.style.display = 'flex';
-    modal.querySelector('#btn-close-ai-explain')?.addEventListener('click', () => {
-      if (modal) modal.style.display = 'none';
-    });
-    modal.onclick = (e) => {
-      if (e.target === modal) modal.style.display = 'none';
-    };
-  }
-
-  /**
-   * Generates a similar practice question variant for skill reinforcement
-   */
-  public generateVariantQuestion(q: Question): void {
-    if (!this.exam) return;
-
-    // Create variant question with adapted context
-    const variantQuestion: Question = {
-      ...q,
-      id: `${q.id}_variant_${Date.now()}`,
-      text: `[Luyện tập thêm dạng tương tự] ${q.text}`,
-      correctAnswer: [...q.correctAnswer],
-      explanation: q.explanation ? `[Lời giải câu tương tự]: ${q.explanation}` : undefined,
-    };
-
-    // Append to current exam in practice mode
-    this.exam.questions.push(variantQuestion);
-    this.processedQuestions.delete(this.exam.questions.length - 1);
-    this.render();
-
-    // Scroll to the new question
-    const newIdx = this.exam.questions.length - 1;
-    setTimeout(() => {
-      const el = document.getElementById(`q-card-${newIdx}`);
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      el?.classList.add('active-focus');
-    }, 150);
-
-    animeMascot.speak(`✨ Sensei đã tạo xong câu hỏi tương tự ở cuối trang (Câu ${this.exam.questions.length}) để Senpai thử sức lại!`, 5000, 'excited');
   }
 }
 

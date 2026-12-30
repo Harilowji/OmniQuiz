@@ -1,8 +1,8 @@
-name: OmniQuiz PRO Enterprise CI
+name: OmniQuiz FE CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'feat/**' ]
   pull_request:
     branches: [ main ]
 
