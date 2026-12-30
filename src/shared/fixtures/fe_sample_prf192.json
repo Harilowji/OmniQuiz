@@ -1,0 +1,277 @@
+{
+  "id": "fe_sample_prf192",
+  "title": "PRF192 — Final Exam Sample (C Programming)",
+  "description": "Bộ đề mẫu chuẩn FE ĐH FPT môn PRF192 gồm 15 câu: trắc nghiệm A–D, A–F, chọn nhiều đáp án, đọc hiểu code C và công thức toán học.",
+  "subject": "PRF192",
+  "courseCode": "PRF192",
+  "sourceType": "sample",
+  "durationMinutes": 60,
+  "totalQuestions": 15,
+  "createdAt": "2026-12-31T00:00:00.000Z",
+  "updatedAt": "2026-12-31T00:00:00.000Z",
+  "questions": [
+    {
+      "id": "prf_q1",
+      "index": 1,
+      "text": "What is the output of the following C program?\n```c\n#include <stdio.h>\nint main() {\n    int a = 7, b = 2;\n    printf(\"%d %.1f\", a / b, (float)a / b);\n    return 0;\n}\n```",
+      "type": "single",
+      "options": [
+        "3 3.0",
+        "3 3.5",
+        "3.5 3.5",
+        "4 3.5"
+      ],
+      "correctAnswer": [1],
+      "subject": "PRF192",
+      "codeSnippet": {
+        "language": "c",
+        "code": "#include <stdio.h>\nint main() {\n    int a = 7, b = 2;\n    printf(\"%d %.1f\", a / b, (float)a / b);\n    return 0;\n}"
+      },
+      "explanation": "Phép chia nguyên `7 / 2` cho kết quả `3`. Khi ép kiểu `(float)a / b`, phép chia thực cho `3.5`."
+    },
+    {
+      "id": "prf_q2",
+      "index": 2,
+      "text": "Which of the following statements about C pointers are TRUE? (Choose 2 answers)",
+      "type": "multiple",
+      "expectedAnswerCount": 2,
+      "options": [
+        "A pointer variable stores the memory address of another variable.",
+        "Dereferencing an uninitialized pointer is guaranteed to return 0.",
+        "The `&` operator retrieves the memory address of a variable.",
+        "A `void*` pointer can be dereferenced directly without casting.",
+        "Pointer arithmetic always increments the address by 1 byte regardless of type.",
+        "In C, arrays cannot be passed to functions using pointers."
+      ],
+      "correctAnswer": [0, 2],
+      "subject": "PRF192",
+      "explanation": "Con trỏ lưu địa chỉ bộ nhớ (A) và toán tử `&` lấy địa chỉ của biến (C). Dereference con trỏ chưa khởi tạo gây Undefined Behavior; `void*` phải ép kiểu trước khi dereference."
+    },
+    {
+      "id": "prf_q3",
+      "index": 3,
+      "text": "In an 8-bit two's complement signed integer representation, the valid range of values is given by $[-2^{n-1}, 2^{n-1}-1]$. What is this range for $n = 8$?",
+      "type": "single",
+      "options": [
+        "$-127$ to $127$",
+        "$-128$ to $127$",
+        "$-128$ to $128$",
+        "$0$ to $255$",
+        "$-256$ to $255$"
+      ],
+      "correctAnswer": [1],
+      "subject": "PRF192",
+      "explanation": "Với $n = 8$: $-2^{7} = -128$ và $2^{7} - 1 = 127$. Phạm vi số nguyên có dấu 8-bit bù 2 là $[-128, 127]$."
+    },
+    {
+      "id": "prf_q4",
+      "index": 4,
+      "text": "What is the output of the following C code snippet?\n```c\n#include <stdio.h>\nint main() {\n    int x = 5;\n    int y = x++ + ++x;\n    printf(\"%d\", x);\n    return 0;\n}\n```\nSuppose we run the well-defined version instead:\n```c\nint x = 5;\nint a = x++;\nint b = ++x;\nprintf(\"%d %d %d\", a, b, x);\n```",
+      "type": "single",
+      "options": [
+        "5 6 6",
+        "5 7 7",
+        "6 7 7",
+        "5 6 7"
+      ],
+      "correctAnswer": [1],
+      "subject": "PRF192",
+      "codeSnippet": {
+        "language": "c",
+        "code": "int x = 5;\nint a = x++;\nint b = ++x;\nprintf(\"%d %d %d\", a, b, x);"
+      },
+      "explanation": "`a = x++` gán `a = 5` rồi tăng `x` lên `6`. Sau đó `b = ++x` tăng `x` lên `7` rồi gán `b = 7`. Kết quả in ra: `5 7 7`."
+    },
+    {
+      "id": "prf_q5",
+      "index": 5,
+      "text": "What will be printed when executing this loop?\n```c\n#include <stdio.h>\nint main() {\n    int sum = 0;\n    for (int i = 1; i <= 6; i++) {\n        if (i % 2 == 0) continue;\n        sum += i;\n    }\n    printf(\"%d\", sum);\n    return 0;\n}\n```",
+      "type": "single",
+      "options": [
+        "6",
+        "9",
+        "12",
+        "15",
+        "21"
+      ],
+      "correctAnswer": [1],
+      "subject": "PRF192",
+      "codeSnippet": {
+        "language": "c",
+        "code": "#include <stdio.h>\nint main() {\n    int sum = 0;\n    for (int i = 1; i <= 6; i++) {\n        if (i % 2 == 0) continue;\n        sum += i;\n    }\n    printf(\"%d\", sum);\n    return 0;\n}"
+      },
+      "explanation": "`continue` bỏ qua các số chẵn (2, 4, 6), nên vòng lặp chỉ cộng các số lẻ: $1 + 3 + 5 = 9$."
+    },
+    {
+      "id": "prf_q6",
+      "index": 6,
+      "text": "Which of the following are valid C identifier names? (Choose 3 answers)",
+      "type": "multiple",
+      "expectedAnswerCount": 3,
+      "options": [
+        "`_totalScore`",
+        "`2ndValue`",
+        "`student_id_1`",
+        "`float`",
+        "`maxVal99`",
+        "`first-name`"
+      ],
+      "correctAnswer": [0, 2, 4],
+      "subject": "PRF192",
+      "explanation": "Tên định danh hợp lệ trong C bắt đầu bằng chữ cái hoặc `_`, chỉ gồm chữ cái, chữ số và `_`, không trùng từ khóa (`float`), không bắt đầu bằng số (`2ndValue`), không chứa dấu `-` (`first-name`)."
+    },
+    {
+      "id": "prf_q7",
+      "index": 7,
+      "text": "What is the output of this pointer and array program?\n```c\n#include <stdio.h>\nint main() {\n    int arr[] = {10, 20, 30, 40, 50};\n    int *p = arr + 1;\n    printf(\"%d %d\", *p, *(p + 2));\n    return 0;\n}\n```",
+      "type": "single",
+      "options": [
+        "10 30",
+        "20 30",
+        "20 40",
+        "30 50"
+      ],
+      "correctAnswer": [2],
+      "subject": "PRF192",
+      "codeSnippet": {
+        "language": "c",
+        "code": "#include <stdio.h>\nint main() {\n    int arr[] = {10, 20, 30, 40, 50};\n    int *p = arr + 1;\n    printf(\"%d %d\", *p, *(p + 2));\n    return 0;\n}"
+      },
+      "explanation": "`p = arr + 1` trỏ tới `arr[1]` (20). `p + 2` trỏ tới `arr[3]` (40). Do đó in ra `20 40`."
+    },
+    {
+      "id": "prf_q8",
+      "index": 8,
+      "text": "How many bytes does the string literal `\"FPT\"` occupy in memory in C (including the null terminator)?",
+      "type": "single",
+      "options": [
+        "2 bytes",
+        "3 bytes",
+        "4 bytes",
+        "8 bytes"
+      ],
+      "correctAnswer": [2],
+      "subject": "PRF192",
+      "explanation": "Chuỗi `\"FPT\"` gồm 3 ký tự `'F'`, `'P'`, `'T'` cộng thêm ký tự kết thúc chuỗi `'\\0'` nên chiếm 4 bytes."
+    },
+    {
+      "id": "prf_q9",
+      "index": 9,
+      "text": "Which standard C library function is used to dynamically allocate memory AND initialize all allocated bytes to zero?",
+      "type": "single",
+      "options": [
+        "`malloc()`",
+        "`calloc()`",
+        "`realloc()`",
+        "`free()`",
+        "`alloca()`",
+        "`memset()`"
+      ],
+      "correctAnswer": [1],
+      "subject": "PRF192",
+      "explanation": "`calloc(n, size)` cấp phát bộ nhớ động cho `n` phần tử và tự động khởi tạo toàn bộ byte bằng `0` (khác với `malloc` giữ giá trị rác)."
+    },
+    {
+      "id": "prf_q10",
+      "index": 10,
+      "text": "What is the output of the following recursive function call `f(4)`?\n```c\nint f(int n) {\n    if (n <= 1) return 1;\n    return n + f(n - 1);\n}\n```",
+      "type": "single",
+      "options": [
+        "4",
+        "6",
+        "10",
+        "24"
+      ],
+      "correctAnswer": [2],
+      "subject": "PRF192",
+      "codeSnippet": {
+        "language": "c",
+        "code": "int f(int n) {\n    if (n <= 1) return 1;\n    return n + f(n - 1);\n}"
+      },
+      "explanation": "`f(4) = 4 + f(3) = 4 + 3 + f(2) = 4 + 3 + 2 + f(1) = 4 + 3 + 2 + 1 = 10`."
+    },
+    {
+      "id": "prf_q11",
+      "index": 11,
+      "text": "Which of the following statements about `switch-case` in C are TRUE? (Choose 2 answers)",
+      "type": "multiple",
+      "expectedAnswerCount": 2,
+      "options": [
+        "The `switch` expression must evaluate to an integral or enum type (e.g., `int`, `char`).",
+        "Floating-point values (`float`, `double`) are valid `case` labels in standard C.",
+        "Omitting `break` causes execution to fall through into the next `case`.",
+        "The `default` branch is mandatory in every `switch` statement.",
+        "Two `case` labels inside the same `switch` can share the same constant value."
+      ],
+      "correctAnswer": [0, 2],
+      "subject": "PRF192",
+      "explanation": "Biểu thức `switch` trong C phải là kiểu nguyên/ký tự/enum (A). Thiếu `break` sẽ gây rơi xuống nhánh kế tiếp — fall-through (C)."
+    },
+    {
+      "id": "prf_q12",
+      "index": 12,
+      "text": "What is the time complexity of Binary Search on a sorted array of $n$ elements?",
+      "type": "single",
+      "options": [
+        "$O(1)$",
+        "$O(\\log n)$",
+        "$O(n)$",
+        "$O(n \\log n)$",
+        "$O(n^2)$"
+      ],
+      "correctAnswer": [1],
+      "subject": "PRF192",
+      "explanation": "Tìm kiếm nhị phân chia đôi không gian tìm kiếm sau mỗi bước nên độ phức tạp thời gian là $O(\\log n)$."
+    },
+    {
+      "id": "prf_q13",
+      "index": 13,
+      "text": "What is the output of the following C file-mode / string comparison code?\n```c\n#include <stdio.h>\n#include <string.h>\nint main() {\n    char s1[] = \"FPT\";\n    char s2[] = \"FPT\";\n    printf(\"%d\", strcmp(s1, s2));\n    return 0;\n}\n```",
+      "type": "single",
+      "options": [
+        "-1",
+        "0",
+        "1",
+        "3"
+      ],
+      "correctAnswer": [1],
+      "subject": "PRF192",
+      "codeSnippet": {
+        "language": "c",
+        "code": "#include <stdio.h>\n#include <string.h>\nint main() {\n    char s1[] = \"FPT\";\n    char s2[] = \"FPT\";\n    printf(\"%d\", strcmp(s1, s2));\n    return 0;\n}"
+      },
+      "explanation": "`strcmp(s1, s2)` trả về `0` khi hai chuỗi giống nhau hoàn toàn."
+    },
+    {
+      "id": "prf_q14",
+      "index": 14,
+      "text": "In C, which file opening mode in `fopen(\"data.txt\", mode)` opens a text file for appending at the end, creating it if it does not exist?",
+      "type": "single",
+      "options": [
+        "`\"r\"`",
+        "`\"w\"`",
+        "`\"a\"`",
+        "`\"r+\"`",
+        "`\"rb\"`"
+      ],
+      "correctAnswer": [2],
+      "subject": "PRF192",
+      "explanation": "Mode `\"a\"` (append) mở file để ghi nối tiếp vào cuối file và tự tạo file mới nếu chưa tồn tại."
+    },
+    {
+      "id": "prf_q15",
+      "index": 15,
+      "text": "Which of the following correctly describes the difference between `while` and `do-while` loops in C?",
+      "type": "single",
+      "options": [
+        "`while` always executes at least once, while `do-while` may execute zero times.",
+        "`do-while` checks the condition AFTER executing the loop body, so it always runs at least once.",
+        "`do-while` cannot contain a `break` statement.",
+        "`while` is strictly faster than `do-while` at compile time."
+      ],
+      "correctAnswer": [1],
+      "subject": "PRF192",
+      "explanation": "Vòng lặp `do-while` kiểm tra điều kiện ở cuối vòng lặp nên thân vòng lặp luôn được thực thi tối thiểu 1 lần."
+    }
+  ]
+}

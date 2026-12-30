@@ -1,12 +1,13 @@
 /**
- * workers/document-parser.worker.ts - Web Worker Document Parser Engine 4.0 (Azota Pro Edition)
- * Decodes PDF (pdfjs-dist coordinate preservation, dynamic Y-tolerance, subscript/superscript clustering, 2-column detection),
- * DOCX (mammoth HTML + jszip deep XML run extraction for colored, highlighted, underlined text + OMML math equation to LaTeX conversion),
- * TXT, and provides full support for the 3 New Standard Question Formats (GDPT 2018 & Azota):
- *   - Part I: Multiple Choice (ABCD)
- *   - Part II: True/False Group (4 sub-items a, b, c, d)
- *   - Part III: Short Answer (numerical / fill-in)
- * With sequential anchor option normalization, safe end-of-file answer keys, and detailed explanation extraction.
+ * workers/document-parser.worker.ts - OmniQuiz FE Document Parser Engine
+ * Specialized for FPT University Final Exam (FE) question banks:
+ * - Full 2–6 options support (A–F, uppercase & lowercase, inline & multiline)
+ * - Accurate multi-select detection ("Choose 2 answers", "Answer: A, C, E", "=> B, D")
+ * - Zero silent fallback to option A: missing answers yield correctAnswer: [] + missing_answer warning
+ * - Deep DOCX XML extraction (JSZip + Mammoth: bold, underline, color, highlight, OMML math, embedded images)
+ * - Clean PDF extraction (pdfjs-dist Y-coordinate grouping + Studocu watermark/header/footer stripping)
+ * - Quizlet TSV, CSV, structured CSV, and raw pasted text support
+ * - Automatic C/C++, Java, SQL, Python, JS/HTML code block detection
  */
 
 import JSZip from 'jszip';
@@ -16,11 +17,21 @@ import type {
   ParserWorkerPayload,
   ParserWorkerResult,
   ParserWarning,
-  TrueFalseSubItem,
 } from '../src/shared/types';
+import { detectFptCourseCode } from '../src/shared/sample-banks';
 
-// WebWorker self scope (guarded for Node.js / Vitest unit tests)
-if (typeof self !== 'undefined') {
+const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
+const LETTER_TO_INDEX: Record<string, number> = {
+  A: 0,
+  B: 1,
+  C: 2,
+  D: 3,
+  E: 4,
+  F: 5,
+};
+
+// WebWorker message handler (guarded for Node.js / Vitest imports)
+if (typeof self !== 'undefined' && typeof (self as unknown as { postMessage?: unknown }).postMessage === 'function') {
   const ctx: DedicatedWorkerGlobalScope = self as unknown as DedicatedWorkerGlobalScope;
 
   ctx.onmessage = async (event: MessageEvent<ParserWorkerPayload>) => {
@@ -37,26 +48,25 @@ if (typeof self !== 'undefined') {
         extractedText = docxResult.text;
         diagramBlobs = docxResult.diagrams;
       } else if (ext === 'pdf') {
-        extractedText = await parsePdf(fileBuffer);
+        extractedText = await parsePdfBuffer(fileBuffer);
       } else {
         const decoder = new TextDecoder('utf-8');
         extractedText = decoder.decode(fileBuffer);
       }
 
-      const { examTitle, description, durationMinutes, questions, warnings } = tokenizeExamDocument(
-        extractedText,
-        fileName,
-        subjectHint,
-        diagramBlobs
-      );
+      const parsed =
+        ext === 'csv' || ext === 'tsv'
+          ? parseTabularDocument(extractedText, fileName, ext, subjectHint)
+          : tokenizeExamDocument(extractedText, fileName, subjectHint, diagramBlobs);
 
       const result: ParserWorkerResult = {
         success: true,
-        examTitle,
-        description,
-        durationMinutes,
-        questions,
-        warnings,
+        examTitle: parsed.examTitle,
+        description: parsed.description,
+        courseCode: parsed.courseCode,
+        durationMinutes: parsed.durationMinutes,
+        questions: parsed.questions,
+        warnings: parsed.warnings,
         rawExtractedText: extractedText,
         diagramBlobs,
       };
@@ -76,7 +86,7 @@ if (typeof self !== 'undefined') {
 }
 
 /**
- * Converts Microsoft Equation OMML (<m:oMath>, <m:oMathPara>) XML into KaTeX LaTeX ($...$)
+ * Converts Microsoft Equation OMML (<m:oMath>, <m:oMathPara>) XML into KaTeX LaTeX
  */
 export function convertOmmlToLatex(omml: string): string {
   if (!omml) return '';
@@ -84,13 +94,12 @@ export function convertOmmlToLatex(omml: string): string {
   const extractInner = (xml: string, tag: string): string => {
     const reg = new RegExp(`<m:${tag}[^>]*>([\\s\\S]*?)<\\/m:${tag}>`, 'i');
     const m = xml.match(reg);
-    return m ? m[1] ?? '' : '';
+    return m ? (m[1] ?? '') : '';
   };
 
   let str = omml;
-
-  // 1. Fractions: <m:f>...<m:num>...</m:num>...<m:den>...</m:den>...</m:f>
   let prev = '';
+
   while (prev !== str && str.includes('<m:f')) {
     prev = str;
     str = str.replace(/<m:f[^>]*>([\s\S]*?)<\/m:f>/gi, (_m, inner) => {
@@ -100,7 +109,6 @@ export function convertOmmlToLatex(omml: string): string {
     });
   }
 
-  // 2. Radicals / Square roots: <m:rad>...<m:deg>...</m:deg>...<m:e>...</m:e>...</m:rad>
   prev = '';
   while (prev !== str && str.includes('<m:rad')) {
     prev = str;
@@ -111,7 +119,6 @@ export function convertOmmlToLatex(omml: string): string {
     });
   }
 
-  // 3. Sub-superscript: <m:sSubSup>...
   prev = '';
   while (prev !== str && str.includes('<m:sSubSup')) {
     prev = str;
@@ -123,7 +130,6 @@ export function convertOmmlToLatex(omml: string): string {
     });
   }
 
-  // 4. Superscript: <m:sSup>...
   prev = '';
   while (prev !== str && str.includes('<m:sSup')) {
     prev = str;
@@ -134,7 +140,6 @@ export function convertOmmlToLatex(omml: string): string {
     });
   }
 
-  // 5. Subscript: <m:sSub>...
   prev = '';
   while (prev !== str && str.includes('<m:sSub')) {
     prev = str;
@@ -145,13 +150,11 @@ export function convertOmmlToLatex(omml: string): string {
     });
   }
 
-  // 6. Delimiters / Parentheses: <m:d>...<m:e>...</m:e>...</m:d>
   str = str.replace(/<m:d[^>]*>([\s\S]*?)<\/m:d>/gi, (_m, inner) => {
     const e = convertOmmlToLatex(extractInner(inner, 'e')).trim();
     return `\\left(${e}\\right)`;
   });
 
-  // 7. Equation arrays / systems of equations: <m:eqArr>...
   str = str.replace(/<m:eqArr[^>]*>([\s\S]*?)<\/m:eqArr>/gi, (_m, inner) => {
     const lines = inner
       .split(/<\/m:e>/i)
@@ -160,12 +163,8 @@ export function convertOmmlToLatex(omml: string): string {
     return `\\begin{cases} ${lines.join(' \\\\ ')} \\end{cases}`;
   });
 
-  // 8. Extract raw text from <m:t>
   str = str.replace(/<m:t[^>]*>([^<]*)<\/m:t>/gi, '$1');
-
-  // Strip remaining XML tags
-  str = str.replace(/<[^>]+>/g, '').trim();
-  return str;
+  return str.replace(/<[^>]+>/g, '').trim();
 }
 
 export function parseDocxRelTargets(relsXml: string): Record<string, string> {
@@ -214,10 +213,7 @@ export function extractEmbeddedImgFromChunk(
 }
 
 /**
- * 1. Parse DOCX via JSZip deep XML run extraction + Mammoth HTML conversion
- * Preserves underline, bold, custom font colors (red FF0000, etc.), highlight yellow,
- * maps <w:drawing> rId -> word/media/* via word/_rels/document.xml.rels,
- * and converts OMML equations to KaTeX LaTeX syntax.
+ * 1. Parse DOCX via JSZip deep XML run extraction + Mammoth HTML conversion (supports A–F)
  */
 async function parseDocxWithDiagrams(
   buffer: ArrayBuffer
@@ -225,11 +221,8 @@ async function parseDocxWithDiagrams(
   const diagrams: Record<string, string> = {};
   let processedBuffer = buffer;
 
-  // Deep inspect and enrich word/document.xml with JSZip
   try {
     const zip = await JSZip.loadAsync(buffer);
-
-    // Extract embedded media/images
     const mediaEntries = Object.keys(zip.files).filter(
       (p) => p.startsWith('word/media/') && !zip.files[p]?.dir
     );
@@ -239,7 +232,14 @@ async function parseDocxWithDiagrams(
       if (file) {
         const base64 = await file.async('base64');
         const ext = p.split('.').pop()?.toLowerCase() || 'png';
-        const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : 'image/png';
+        const mime =
+          ext === 'jpg' || ext === 'jpeg'
+            ? 'image/jpeg'
+            : ext === 'gif'
+              ? 'image/gif'
+              : ext === 'webp'
+                ? 'image/webp'
+                : 'image/png';
         diagrams[p] = `data:${mime};base64,${base64}`;
       }
     }
@@ -255,7 +255,6 @@ async function parseDocxWithDiagrams(
         docXml = injectDocxEmbeddedImageTokens(docXml, relMap);
       }
 
-      // 1. Convert OMML to LaTeX inside <w:t> runs
       docXml = docXml.replace(/<m:oMathPara[^>]*>([\s\S]*?)<\/m:oMathPara>/gi, (_m, inner) => {
         const latex = convertOmmlToLatex(inner);
         return `<w:r><w:t xml:space="preserve"> $${latex}$ </w:t></w:r>`;
@@ -266,18 +265,16 @@ async function parseDocxWithDiagrams(
         return `<w:r><w:t xml:space="preserve"> $${latex}$ </w:t></w:r>`;
       });
 
-      // 2. Identify colored (red, etc.), highlighted, shaded, or underlined option badges in runs
+      // Detect underlined, highlighted, shaded, or non-black colored option badges A–F
       docXml = docXml.replace(/<w:r(?:[\s>][\s\S]*?)<\/w:r>/gi, (runXml) => {
         const isUnderline = /<w:u(?:\s+[^>]*w:val="(?!none)[^"]*"|\s*\/?>)/i.test(runXml);
         const isHighlight = /<w:highlight(?:\s+[^>]*w:val="(?!none|white)[^"]*")/i.test(runXml);
         const isShading = /<w:shd(?:\s+[^>]*w:fill="(?!auto|none|ffffff|FFFFFF)[^"]*")/i.test(runXml);
-        // Non-default colors: red FF0000/C00000, orange, blue, green, etc.
-        const isColored = /<w:color(?:\s+[^>]*w:val="(?!auto|none|000000|222222|333333)[^"]*")/i.test(runXml);
+        const isColored = /<w:color(?:\s+[^>]*w:val="(?!auto|none|000000|111111|222222|333333)[^"]*")/i.test(runXml);
 
         if (isUnderline || isHighlight || isShading || isColored) {
-          // If this run starts with option indicator (A., B., C., D., a), b), c), d), *A., etc.)
           return runXml.replace(
-            /(<w:t[^>]*>)(\s*\*?[\(\[]?[A-Da-d][\)\]\.:\-])/gi,
+            /(<w:t[^>]*>)(\s*\*?[\(\[]?[A-Fa-f][\)\]\.:\-])/gi,
             '$1[CORRECT_OPT] $2'
           );
         }
@@ -291,23 +288,16 @@ async function parseDocxWithDiagrams(
     console.warn('[DOCX JSZip Deep Extraction Warning]:', err);
   }
 
-  // Convert to HTML via mammoth with style maps
   let text = '';
   try {
     const mammoth = await import('mammoth');
     const result = await mammoth.convertToHtml(
       { arrayBuffer: processedBuffer },
       {
-        styleMap: [
-          'u => u',
-          'b => strong',
-          'i => em',
-          'strike => s',
-        ],
+        styleMap: ['u => u', 'b => strong', 'i => em', 'strike => s'],
       }
     );
-    const rawHtml = result.value || '';
-    text = convertDocxHtmlToText(rawHtml);
+    text = convertDocxHtmlToText(result.value || '');
   } catch (err) {
     console.warn('[DOCX Mammoth Parse Warning] Falling back to text stream:', err);
     const decoder = new TextDecoder('utf-8');
@@ -318,7 +308,7 @@ async function parseDocxWithDiagrams(
 }
 
 /**
- * Converts Word Mammoth HTML to structured text while preserving correct-answer tokens and tables
+ * Converts Word Mammoth HTML to structured text preserving A–F bold/underlined/asterisk correct answers
  */
 export function convertDocxHtmlToText(html: string): string {
   let processed = html
@@ -328,44 +318,90 @@ export function convertDocxHtmlToText(html: string): string {
     .replace(/<\/div>/gi, '\n')
     .replace(/&nbsp;/gi, ' ');
 
-  // Preserve table cells: replace </td> with tab, </tr> with newline
   processed = processed
     .replace(/<\/td>\s*<td[^>]*>/gi, '\t')
     .replace(/<\/td>/gi, '\t')
     .replace(/<\/tr>/gi, '\n');
 
-  // 1. Detect underlined or bolded option headers: <u>A.</u> or <strong>A.</strong>
+  // Bold/underlined full option A–F
   processed = processed.replace(
-    /(?:<p>|\n|^|\s*)(?:<u>|<strong>|<b>)\s*(\*?\s*[\(\[]?[A-Da-d][\)\]\.:\-]\s*[\s\S]*?)(?:<\/u>|<\/strong>|<\/b>)/gi,
+    /(?:<p>|\n|^|\s*)(?:<u>|<strong>|<b>)\s*(\*?\s*[\(\[]?[A-Fa-f][\)\]\.:\-]\s*[\s\S]*?)(?:<\/u>|<\/strong>|<\/b>)/gi,
     (_match, inner) => `\n[CORRECT_OPT] ${inner}`
   );
 
-  // 2. Option letter only styled: <u>A</u>. or <strong>A</strong>.
+  // Bold/underlined option letter only: <u>E</u>. or <strong>F</strong>)
   processed = processed.replace(
-    /(?:<p>|\n|^|\s*)(?:<u>|<strong>|<b>)\s*(\*?\s*[\(\[]?[A-Da-d][\)\]]?)\s*(?:<\/u>|<\/strong>|<\/b>)\s*([\.:\-])/gi,
+    /(?:<p>|\n|^|\s*)(?:<u>|<strong>|<b>)\s*(\*?\s*[\(\[]?[A-Fa-f][\)\]]?)\s*(?:<\/u>|<\/strong>|<\/b>)\s*([\.:\-)])/gi,
     '\n[CORRECT_OPT] $1$2'
   );
 
-  // 3. Asterisk preceding option: *A. or * A.
+  // Asterisk preceding option A–F
   processed = processed.replace(
-    /(?:^|\n|\s+)\*\s*([\(\[]?[A-Da-d][\)\]\.:\-])/gi,
+    /(?:^|\n|\s+)\*\s*([\(\[]?[A-Fa-f][\)\]\.:\-])/gi,
     '\n[CORRECT_OPT] $1'
   );
 
-  // 4. Strip remaining HTML tags
   return processed.replace(/<[^>]+>/g, '');
 }
 
 /**
- * 2. Parse PDF via pdfjs-dist with Dynamic Y-Tolerance, Subscript/Superscript Clustering,
- * and Automatic Two-Column Layout Detection.
+ * Strips common Studocu / PDF page header & footer noise lines cleanly
  */
-async function parsePdf(buffer: ArrayBuffer): Promise<string> {
+export function stripPdfNoiseLines(text: string): string {
+  const lines = text.split('\n');
+  const cleaned: string[] = [];
+
+  for (const raw of lines) {
+    const t = raw.trim();
+    if (!t) {
+      cleaned.push('');
+      continue;
+    }
+
+    // Studocu watermarks, download footers, document hashes, page counters
+    if (/^Downloaded\s+by\b/i.test(t)) continue;
+    if (/\blOMoARcPSD\|\d+/i.test(t)) continue;
+    if (/^Studocu\s+is\s+not\s+sponsored\s+or\s+endorsed/i.test(t)) continue;
+    if (/^Scan\s+to\s+open\s+on\s+Studocu/i.test(t)) continue;
+    if (/^This\s+document\s+is\s+available\s+free\s+of\s+charge\s+on\s+studocu/i.test(t)) continue;
+    if (/^\[---\s*Trang\s+\d+\s*---\]$/i.test(t)) continue;
+    if (/^(?:Page|Trang)\s+\d+(?:\s*(?:\/|of)\s*\d+)?$/i.test(t)) continue;
+    if (/^\d{1,3}\s*\/\s*\d{1,3}$/.test(t)) continue;
+    // Standalone tiny page number line (e.g. "12")
+    if (/^\d{1,3}$/.test(t)) continue;
+
+    // Strip inline Studocu hash if appended to a real line
+    const scrubbed = t
+      .replace(/\s*lOMoARcPSD\|\d+\s*/gi, ' ')
+      .replace(/\s*Downloaded\s+by\s+[^\n]+$/i, '')
+      .trim();
+
+    if (scrubbed) cleaned.push(scrubbed);
+  }
+
+  return cleaned.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
+ * 2. Parse PDF via pdfjs-dist with Y-coordinate line clustering, 2-column detection, and Studocu cleanup
+ */
+export async function parsePdfBuffer(buffer: ArrayBuffer): Promise<string> {
   try {
-    const pdfjs = await import('pdfjs-dist');
-    const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buffer) });
+    const isNodeRuntime =
+      typeof process !== 'undefined' &&
+      Boolean(process.versions?.node) &&
+      typeof Worker === 'undefined';
+    const legacySpec = ['pdfjs-dist', 'legacy', 'build', 'pdf.mjs'].join('/');
+    const pdfjs = isNodeRuntime
+      ? ((await import(/* @vite-ignore */ legacySpec)) as typeof import('pdfjs-dist'))
+      : await import('pdfjs-dist');
+    const loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(buffer),
+      useWorkerFetch: false,
+      useSystemFonts: true,
+    });
     const pdf = await loadingTask.promise;
-    let fullText = '';
+    const pagesOut: string[] = [];
 
     for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
       const page = await pdf.getPage(pageNum);
@@ -384,7 +420,8 @@ async function parsePdf(buffer: ArrayBuffer): Promise<string> {
       for (const item of textContent.items) {
         if ('str' in item && typeof item.str === 'string') {
           const transform = (item.transform as number[]) || [1, 0, 0, 1, 0, 0];
-          const height = Math.abs(transform[3] ?? 12) || (item as unknown as { height?: number }).height || 12;
+          const height =
+            Math.abs(transform[3] ?? 12) || (item as unknown as { height?: number }).height || 12;
           items.push({
             str: item.str,
             x: transform[4] ?? 0,
@@ -398,7 +435,6 @@ async function parsePdf(buffer: ArrayBuffer): Promise<string> {
 
       if (items.length === 0) continue;
 
-      // 1. Two-Column Layout Detection
       const xs = items.map((it) => it.x);
       const minX = Math.min(...xs, 0);
       const maxX = Math.max(...xs, 600);
@@ -412,16 +448,15 @@ async function parsePdf(buffer: ArrayBuffer): Promise<string> {
       const crossingItems = items.filter((it) => it.x < gutterLeft && it.x + it.width > gutterRight);
 
       const isTwoColumn =
-        items.length >= 20 &&
+        items.length >= 24 &&
         crossingItems.length <= items.length * 0.04 &&
         leftItems.length >= items.length * 0.25 &&
         rightItems.length >= items.length * 0.25;
 
-      const columnItemGroups: PositionedItem[][] = isTwoColumn ? [leftItems, rightItems] : [items];
+      const columnGroups: PositionedItem[][] = isTwoColumn ? [leftItems, rightItems] : [items];
       const pageLines: string[] = [];
 
-      for (const columnItems of columnItemGroups) {
-        // Sort items in this column: Y descending (top to bottom), X ascending (left to right)
+      for (const columnItems of columnGroups) {
         columnItems.sort((a, b) => b.y - a.y || a.x - b.x);
 
         let currentLineItems: PositionedItem[] = [];
@@ -431,15 +466,15 @@ async function parsePdf(buffer: ArrayBuffer): Promise<string> {
         for (const it of columnItems) {
           if (!it.str && !it.hasEOL) continue;
 
-          const dynamicTolerance = Math.max(4.5, currentLineAvgHeight * 0.55);
+          const dynamicTolerance = Math.max(4.0, currentLineAvgHeight * 0.55);
           const isCloseY = currentLineY !== null && Math.abs(currentLineY - it.y) <= dynamicTolerance;
 
-          // Subscript / Superscript clustering
           const prevItem = currentLineItems[currentLineItems.length - 1];
           const isSubOrSup =
             prevItem &&
             it.height < currentLineAvgHeight * 0.78 &&
-            Math.abs(currentLineY! - it.y) <= currentLineAvgHeight * 0.95 &&
+            currentLineY !== null &&
+            Math.abs(currentLineY - it.y) <= currentLineAvgHeight * 0.95 &&
             it.x - (prevItem.x + prevItem.width) <= currentLineAvgHeight * 0.85;
 
           if (currentLineY === null || isCloseY || isSubOrSup) {
@@ -449,10 +484,10 @@ async function parsePdf(buffer: ArrayBuffer): Promise<string> {
               currentLineAvgHeight = it.height || 12;
             } else {
               currentLineAvgHeight =
-                (currentLineAvgHeight * (currentLineItems.length - 1) + (it.height || 12)) / currentLineItems.length;
+                (currentLineAvgHeight * (currentLineItems.length - 1) + (it.height || 12)) /
+                currentLineItems.length;
             }
           } else {
-            // Commit previous line
             currentLineItems.sort((a, b) => a.x - b.x);
             const lineStr = assembleLineText(currentLineItems);
             if (lineStr.trim()) pageLines.push(lineStr);
@@ -479,14 +514,14 @@ async function parsePdf(buffer: ArrayBuffer): Promise<string> {
         }
       }
 
-      fullText += `\n[--- Trang ${pageNum} ---]\n` + pageLines.join('\n') + '\n';
+      pagesOut.push(pageLines.join('\n'));
     }
 
-    return fullText;
+    return stripPdfNoiseLines(pagesOut.join('\n'));
   } catch (err) {
     console.warn('[PDF Parse Warning] Falling back to text stream:', err);
     const decoder = new TextDecoder('utf-8');
-    return decoder.decode(buffer);
+    return stripPdfNoiseLines(decoder.decode(buffer));
   }
 }
 
@@ -497,9 +532,10 @@ function assembleLineText(items: Array<{ str: string; x: number; y: number; widt
     if (i > 0) {
       const prev = items[i - 1]!;
       const gap = cur.x - (prev.x + prev.width);
+      const needsSpace = !prev.str.endsWith(' ') && !cur.str.startsWith(' ');
       if (gap > 25) {
         result += '\t';
-      } else if (gap > 2 || (!prev.str.endsWith(' ') && !cur.str.startsWith(' '))) {
+      } else if (gap > 1.8 && needsSpace) {
         result += ' ';
       }
     }
@@ -509,9 +545,8 @@ function assembleLineText(items: Array<{ str: string; x: number; y: number; widt
 }
 
 /**
- * 3. Pre-normalize Exam Text:
- * Sequential Anchor Splitting to avoid splitting geometry/chemistry variables (e.g. "Cho tam giác ABC. Tính góc B.").
- * Only splits lines that start with an option marker and follow ascending sequence A -> B -> C -> D.
+ * 3. Pre-normalize inline options supporting 2–6 options (A–F) in ascending order
+ * Supports both spaced ("A. 1  B. 2") and tight PDF ("A.stdio.h  B.math.h") layouts.
  */
 export function normalizeInlineOptions(text: string): string {
   const lines = text.split('\n');
@@ -524,52 +559,53 @@ export function normalizeInlineOptions(text: string): string {
       continue;
     }
 
-    // Must start with option A (with optional [CORRECT_OPT] or asterisk):
-    const startsWithA = /^\s*(?:\[CORRECT_OPT\]\s*)?\*?[\(\[]?A[\)\]\.:\-]\s+/i.test(trimmed);
-    const startsWithC = /^\s*(?:\[CORRECT_OPT\]\s*)?\*?[\(\[]?C[\)\]\.:\-]\s+/i.test(trimmed);
-
-    // Look for subsequent option anchors
-    const bPos = trimmed.search(/(?<=[^\s])(?:\s{2,}|\t|\s+)(?:\[CORRECT_OPT\]\s*)?\*?[\(\[]?B[\)\]\.:\-]\s+/i);
-    const cPos = trimmed.search(/(?<=[^\s])(?:\s{2,}|\t|\s+)(?:\[CORRECT_OPT\]\s*)?\*?[\(\[]?C[\)\]\.:\-]\s+/i);
-    const dPos = trimmed.search(/(?<=[^\s])(?:\s{2,}|\t|\s+)(?:\[CORRECT_OPT\]\s*)?\*?[\(\[]?D[\)\]\.:\-]\s+/i);
-
-    // Case 1: 4 options on 1 line: A -> B -> C -> D
-    if (startsWithA && bPos > 0 && cPos > bPos && dPos > cPos) {
-      const optA = trimmed.substring(0, bPos).trim();
-      const optB = trimmed.substring(bPos, cPos).trim();
-      const optC = trimmed.substring(cPos, dPos).trim();
-      const optD = trimmed.substring(dPos).trim();
-      normalizedLines.push(optA, optB, optC, optD);
+    // Must start with an option marker A–E (uppercase allows tight "A.stdio.h", lowercase requires space)
+    const startMatch = trimmed.match(
+      /^\s*(?:\[CORRECT_OPT\]\s*)?\*?(?:[\(\[]?([A-E])[\)\]\.:\-]\s*|[\(\[]?([a-e])[\)\]\.:\-]\s+)/
+    );
+    const matchedStartLetter = startMatch?.[1] || startMatch?.[2];
+    if (!startMatch || !matchedStartLetter) {
+      normalizedLines.push(line);
       continue;
     }
 
-    // Case 2: 2 options on line 1: A -> B
-    if (startsWithA && bPos > 0 && cPos === -1 && dPos === -1) {
-      const optA = trimmed.substring(0, bPos).trim();
-      const optB = trimmed.substring(bPos).trim();
-      normalizedLines.push(optA, optB);
+    const startLetter = matchedStartLetter.toUpperCase();
+    const startIdx = LETTER_TO_INDEX[startLetter];
+    if (startIdx === undefined) {
+      normalizedLines.push(line);
       continue;
     }
 
-    // Case 3: 2 options on line 2: C -> D
-    if (startsWithC && dPos > 0 && bPos === -1) {
-      const optC = trimmed.substring(0, dPos).trim();
-      const optD = trimmed.substring(dPos).trim();
-      normalizedLines.push(optC, optD);
-      continue;
+    // Find ascending sequential anchors starting from startIdx + 1 up to F (index 5)
+    const splitPoints: number[] = [0];
+    let searchFrom = startMatch[0].length;
+
+    for (let nextIdx = startIdx + 1; nextIdx < OPTION_LETTERS.length; nextIdx++) {
+      const letter = OPTION_LETTERS[nextIdx]!;
+      const rest = trimmed.slice(searchFrom);
+      const re = new RegExp(
+        `(?<=[^\\s])(?:\\s{2,}|\\t|\\s+)(?:\\[CORRECT_OPT\\]\\s*)?\\*?(?:[\\(\\[]?${letter}[\\)\\]\\.\\:\\-]\\s*|[\\(\\[]?${letter.toLowerCase()}[\\)\\]\\.\\:\\-]\\s+)`
+      );
+      const m = re.exec(rest);
+      if (m && m.index >= 0) {
+        const absPos = searchFrom + m.index;
+        splitPoints.push(absPos);
+        searchFrom = absPos + m[0].length;
+      } else {
+        break;
+      }
     }
 
-    // Case 4: 3 options on line: A -> B -> C
-    if (startsWithA && bPos > 0 && cPos > bPos && dPos === -1) {
-      const optA = trimmed.substring(0, bPos).trim();
-      const optB = trimmed.substring(bPos, cPos).trim();
-      const optC = trimmed.substring(cPos).trim();
-      normalizedLines.push(optA, optB, optC);
-      continue;
+    if (splitPoints.length >= 2) {
+      for (let i = 0; i < splitPoints.length; i++) {
+        const segStart = splitPoints[i]!;
+        const segEnd = i + 1 < splitPoints.length ? splitPoints[i + 1]! : trimmed.length;
+        const piece = trimmed.slice(segStart, segEnd).trim();
+        if (piece) normalizedLines.push(piece);
+      }
+    } else {
+      normalizedLines.push(line);
     }
-
-    // Default: line does not begin with sequential option anchor (e.g. geometry problem)
-    normalizedLines.push(line);
   }
 
   return normalizedLines.join('\n');
@@ -577,37 +613,60 @@ export function normalizeInlineOptions(text: string): string {
 
 export interface EndOfFileExtractionResult {
   answerMap: Map<number, number[]>;
-  trueFalseMap: Map<number, Record<'a' | 'b' | 'c' | 'd', boolean>>;
-  shortAnswerMap: Map<number, string>;
   explanationMap: Map<number, string>;
   cleanText: string;
 }
 
 /**
- * 4. Safe End-of-File Answer Key & Detailed Explanation Extractor
- * Supports Part I (ABCD), Part II (True/False 4-items), and Part III (Short answer)
- * as well as extracting HƯỚNG DẪN GIẢI CHI TIẾT into individual explanations.
+ * Parses answer letter lists supporting A–F and multiple answers:
+ * e.g. "A, C, E", "B D", "BDF", "A & C", "A and D"
+ */
+export function parseLetterAnswerIndices(raw: string): number[] {
+  if (!raw) return [];
+  const cleaned = raw
+    .replace(/\b(?:and|và)\b/gi, ',')
+    .replace(/[;&+/]/g, ',')
+    .toUpperCase();
+
+  // Extract individual tokens or packed A-F letters
+  const lettersOnly = cleaned.replace(/[^A-F]/g, '');
+  if (!lettersOnly) return [];
+
+  const unique = Array.from(
+    new Set(
+      lettersOnly
+        .split('')
+        .map((ch) => LETTER_TO_INDEX[ch])
+        .filter((idx): idx is number => idx !== undefined)
+    )
+  ).sort((a, b) => a - b);
+
+  return unique;
+}
+
+/**
+ * 4. End-of-File Answer Key & Explanation Extractor (supports A–F & multi-select)
  */
 export function extractEndOfFileAnswerKey(rawText: string): EndOfFileExtractionResult {
   const answerMap = new Map<number, number[]>();
-  const trueFalseMap = new Map<number, Record<'a' | 'b' | 'c' | 'd', boolean>>();
-  const shortAnswerMap = new Map<number, string>();
   const explanationMap = new Map<number, string>();
-  const letterMap: Record<string, number> = { A: 0, B: 1, C: 2, D: 3 };
 
-  // Match standalone header on a single line
-  const tableHeaderRegex = /(?:^|\n)\s*(?:BẢNG\s+(?:TRA\s+|TỔNG\s+HỢP\s+)?ĐÁP\s*ÁN|ĐÁP\s*ÁN(?:\s+(?:CHI\s+TIẾT|TRẮC\s+NGHIỆM|CÁC\s+CÂU|THAM\s+KHẢO|ĐỀ\s+THI))?|ANSWER\s+KEY|KEY\s+ĐÁP\s*ÁN|HƯỚNG\s+DẪN\s+CHẤM(?:\s+VÀ\s+ĐÁP\s*ÁN)?|HƯỚNG\s+DẪN\s+GIẢI(?:\s+CHI\s+TIẾT)?|LỜI\s+GIẢI\s+CHI\s+TIẾT)\s*[:\-\—\–]?\s*(?:\n|$)/i;
+  const tableHeaderRegex =
+    /(?:^|\n)\s*(?:BẢNG\s+(?:TRA\s+|TỔNG\s+HỢP\s+)?ĐÁP\s*ÁN|ĐÁP\s*ÁN(?:\s+(?:CHI\s+TIẾT|TRẮC\s+NGHIỆM|CÁC\s+CÂU|THAM\s+KHẢO|ĐỀ\s+THI))?|ANSWER\s+KEY|KEY\s+ĐÁP\s*ÁN|KEYS|HƯỚNG\s+DẪN\s+GIẢI(?:\s+CHI\s+TIẾT)?|LỜI\s+GIẢI\s+CHI\s+TIẾT)\s*[:\-\—\–]?\s*(?:\n|$)/i;
 
   const match = rawText.match(tableHeaderRegex);
   if (!match || match.index === undefined) {
-    return { answerMap, trueFalseMap, shortAnswerMap, explanationMap, cleanText: rawText };
+    return { answerMap, explanationMap, cleanText: rawText };
   }
 
   const tableStart = match.index;
   const tableText = rawText.substring(tableStart);
 
-  // 1. Check for 2-row table grids e.g. "Câu: 1 2 3" / "Đ/A: A B C"
-  const gridRows = tableText.split('\n').map((l) => l.trim()).filter(Boolean);
+  // 1. Check 2-row table grid ("Câu: 1 2 3" / "Đ/A: A BD F")
+  const gridRows = tableText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
   let parsedFromGrid = false;
 
   for (let r = 0; r < gridRows.length - 1; r++) {
@@ -618,15 +677,13 @@ export function extractEndOfFileAnswerKey(rawText: string): EndOfFileExtractionR
       /(?:^|[|\s])(?:Đ\/?A|Đáp\s*án|Key|Ans)\b/i.test(row2)
     ) {
       const qNums = (row1.match(/\b\d+\b/g) || []).map(Number);
-      const answers = row2.match(/\b[A-D]\b/gi) || [];
-      if (qNums.length > 0 && qNums.length === answers.length) {
+      const ansTokens = row2
+        .replace(/^(?:Đ\/?A|Đáp\s*án|Key|Ans)[:\s|]*/i, '')
+        .match(/\b[A-F]{1,6}\b/gi) || [];
+      if (qNums.length > 0 && qNums.length === ansTokens.length) {
         for (let k = 0; k < qNums.length; k++) {
-          const qn = qNums[k]!;
-          const ch = answers[k]!.toUpperCase();
-          const optIdx = letterMap[ch];
-          if (optIdx !== undefined) {
-            answerMap.set(qn, [optIdx]);
-          }
+          const indices = parseLetterAnswerIndices(ansTokens[k]!);
+          if (indices.length > 0) answerMap.set(qNums[k]!, indices);
         }
         parsedFromGrid = true;
         r++;
@@ -634,63 +691,29 @@ export function extractEndOfFileAnswerKey(rawText: string): EndOfFileExtractionR
     }
   }
 
-  // 2. Match standard Multiple Choice pairs: "1. A", "1-A", "1: A", "1 A", "Câu 1: A"
-  const itemRegex = /(?:Câu\s*)?\b(\d+)[\s.:\-=]+([A-D])\b/gi;
+  // 2. Match pairs: "1. A", "1: A, C, E", "2-BD", "Câu 3: F", "4 => A, D"
+  const itemRegex =
+    /(?:(?:Câu|Question|Q)\s*)?\b(\d+)\s*(?:[:.\-=)]+|=>)\s*([A-Fa-f](?:[\s,/&+]*[A-Fa-f])*)(?=\s|$|;|\n|\b\d+)/gi;
   let itemMatch: RegExpExecArray | null;
   let pairCount = 0;
 
   while ((itemMatch = itemRegex.exec(tableText)) !== null) {
     const qNum = parseInt(itemMatch[1] ?? '', 10);
-    const letter = (itemMatch[2] ?? '').toUpperCase();
-    const optIdx = letterMap[letter];
-    if (!isNaN(qNum) && optIdx !== undefined && !answerMap.has(qNum)) {
-      answerMap.set(qNum, [optIdx]);
+    const indices = parseLetterAnswerIndices(itemMatch[2] ?? '');
+    if (!isNaN(qNum) && indices.length > 0 && !answerMap.has(qNum)) {
+      answerMap.set(qNum, indices);
       pairCount++;
     }
   }
 
-  // 3. Match True/False Group answers: e.g. "1: a-Đ, b-S, c-Đ, d-Đ" or "Câu 1: a. Đúng, b. Sai..."
-  const tfRegex = /(?:Câu\s*)?\b(\d+)[\s.:\-=]+(?=[a-d][\s.:\-=]+(?:Đ|S|Đúng|Sai|True|False))/gi;
-  let tfMatch: RegExpExecArray | null;
-  while ((tfMatch = tfRegex.exec(tableText)) !== null) {
-    const qNum = parseInt(tfMatch[1] ?? '', 10);
-    const subStr = tableText.substring(tfMatch.index, tfMatch.index + 120);
-    const subRecord: Record<'a' | 'b' | 'c' | 'd', boolean> = { a: true, b: false, c: false, d: false };
-
-    ['a', 'b', 'c', 'd'].forEach((subKey) => {
-      const subItemRegex = new RegExp(`${subKey}[\\s.:\\-=]+(Đ|S|Đúng|Sai|True|False)`, 'i');
-      const m = subStr.match(subItemRegex);
-      if (m?.[1]) {
-        const val = m[1].toUpperCase();
-        subRecord[subKey as 'a' | 'b' | 'c' | 'd'] = val.startsWith('Đ') || val.startsWith('T');
-      }
-    });
-
-    if (!isNaN(qNum)) {
-      trueFalseMap.set(qNum, subRecord);
-      pairCount++;
-    }
-  }
-
-  // 4. Match Short Answer numerical items: e.g. "Câu 1: 12,5" or "1: -4.5"
-  const shortRegex = /(?:Câu\s*)?\b(\d+)[\s.:\-=]+([+-]?\d+(?:[.,]\d+)?)\b/gi;
-  let shortMatch: RegExpExecArray | null;
-  while ((shortMatch = shortRegex.exec(tableText)) !== null) {
-    const qNum = parseInt(shortMatch[1] ?? '', 10);
-    const ansVal = (shortMatch[2] ?? '').trim();
-    if (!isNaN(qNum) && ansVal && !answerMap.has(qNum)) {
-      shortAnswerMap.set(qNum, ansVal);
-      pairCount++;
-    }
-  }
-
-  // 5. Extract Detailed Explanation section (HƯỚNG DẪN GIẢI CHI TIẾT)
+  // 3. Extract detailed explanations if present
   const expSectionMatch = tableText.match(
     /(?:HƯỚNG\s+DẪN\s+GIẢI(?:\s+CHI\s+TIẾT)?|LỜI\s+GIẢI\s+CHI\s+TIẾT)[\s\S]*$/i
   );
   if (expSectionMatch) {
     const expText = expSectionMatch[0];
-    const expItemRegex = /(?:^|\n)\s*(?:(?:Câu\s*hỏi|Câu|Question|Bài)\s*(\d+)[:.\s/—–\)-]+|\b(\d+)[\.:\)]\s+)([\s\S]*?)(?=(?:\n\s*(?:(?:Câu\s*hỏi|Câu|Question|Bài)\s*\d+|\d+[\.:\)])|$))/gi;
+    const expItemRegex =
+      /(?:^|\n)\s*(?:(?:Câu\s*hỏi|Câu|Question|Bài)\s*(\d+)[:.\s/—–\)-]+|\b(\d+)[\.:\)]\s+)([\s\S]*?)(?=(?:\n\s*(?:(?:Câu\s*hỏi|Câu|Question|Bài)\s*\d+|\d+[\.:\)])|$))/gi;
     let expItem: RegExpExecArray | null;
     while ((expItem = expItemRegex.exec(expText)) !== null) {
       const qNum = parseInt(expItem[1] || expItem[2] || '', 10);
@@ -701,20 +724,465 @@ export function extractEndOfFileAnswerKey(rawText: string): EndOfFileExtractionR
     }
   }
 
-  // Validate cutoff
   const isReasonable =
     rawText.length < 3000 || tableStart >= rawText.length * 0.4 || pairCount >= 2 || parsedFromGrid;
 
-  if (isReasonable && (answerMap.size > 0 || trueFalseMap.size > 0 || shortAnswerMap.size > 0)) {
-    const cleanText = rawText.substring(0, tableStart).trim();
-    return { answerMap, trueFalseMap, shortAnswerMap, explanationMap, cleanText };
+  if (isReasonable && answerMap.size > 0) {
+    return {
+      answerMap,
+      explanationMap,
+      cleanText: rawText.substring(0, tableStart).trim(),
+    };
   }
 
-  return { answerMap, trueFalseMap, shortAnswerMap, explanationMap, cleanText: rawText };
+  return { answerMap, explanationMap, cleanText: rawText };
 }
 
 /**
- * 5. Intelligent Heuristic Tokenizer for Exam Documents (Parser Engine 4.0)
+ * Detects multi-select expected count hints in question text:
+ * e.g. "(Choose 2 answers)", "Select three", "Chọn 2 đáp án", "(Pick 3)"
+ */
+export function detectExpectedAnswerCount(questionText: string): number | undefined {
+  const wordToNum: Record<string, number> = {
+    two: 2,
+    three: 3,
+    four: 4,
+    five: 5,
+    hai: 2,
+    ba: 3,
+    bốn: 4,
+  };
+
+  const numMatch = questionText.match(
+    /(?:choose|select|pick|check|chọn)\s+(?:the\s+)?(?:best\s+)?(\d+|two|three|four|five|hai|ba|bốn)\b(?:\s+(?:correct\s+)?(?:answers?|options?|statements?|choices?|đáp\s*án|phương\s*án|ý))?/i
+  );
+  if (numMatch?.[1]) {
+    const raw = numMatch[1].toLowerCase();
+    const parsed = wordToNum[raw] ?? parseInt(raw, 10);
+    if (!isNaN(parsed) && parsed >= 2 && parsed <= 6) return parsed;
+  }
+
+  return undefined;
+}
+
+/**
+ * Automatically detects unfenced C/C++, Java, SQL, Python, JS/HTML code blocks inside question stems.
+ */
+export function detectAndExtractCodeSnippet(
+  questionText: string
+): { cleanedText: string; codeSnippet?: { code: string; language: string } } {
+  // 1. If explicit markdown fenced block already exists, extract metadata and keep fenced block in text
+  const fenced = questionText.match(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/);
+  if (fenced?.[2]) {
+    return {
+      cleanedText: questionText,
+      codeSnippet: {
+        language: fenced[1]?.trim().toLowerCase() || inferCodeLanguage(fenced[2]),
+        code: fenced[2].trim(),
+      },
+    };
+  }
+
+  const lines = questionText.split('\n');
+  if (lines.length < 2) {
+    // Check single-line SQL query embedded in text
+    const inlineSql = questionText.match(/\b(SELECT\s+.+\s+FROM\s+[A-Za-z0-9_]+(?:\s+(?:WHERE|JOIN|GROUP\s+BY|HAVING|ORDER\s+BY)[^?\n]*)?;?)/i);
+    if (inlineSql?.[1] && inlineSql[1].length >= 22) {
+      return {
+        cleanedText: questionText,
+        codeSnippet: { language: 'sql', code: inlineSql[1].trim() },
+      };
+    }
+    return { cleanedText: questionText };
+  }
+
+  // Score each line for programming syntax likelihood
+  const isCodeLine = (line: string): boolean => {
+    const t = line.trim();
+    if (!t) return false;
+    if (/^#include\s*<[^>]+>/i.test(t)) return true;
+    if (/^(?:int|void|char|float|double|long|struct|typedef|public|private|protected|class|interface|import|package|def|function|const|let|var|return|for|while|if|else|switch|case|SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|FROM|WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|JOIN)\b/i.test(t)) {
+      return true;
+    }
+    if (/\b(?:printf|scanf|malloc|calloc|free|strlen|strcmp|System\.out\.println|console\.log|cout\s*<<|cin\s*>>)\s*\(/i.test(t)) {
+      return true;
+    }
+    if (/^[{}();]+$/.test(t)) return true;
+    if (/[;{}]$/.test(t) && /[=+\-*/<>()[\]]/.test(t)) return true;
+    if (/^<\/?(?:html|head|body|div|span|script|table|form|input|ul|li|p|a|h[1-6])\b/i.test(t)) return true;
+    return false;
+  };
+
+  // Find longest contiguous block of code-like lines (allowing 1 blank line inside)
+  let bestStart = -1;
+  let bestEnd = -1;
+  let runStart = -1;
+  let codeLineCount = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    if (isCodeLine(l)) {
+      if (runStart === -1) runStart = i;
+      codeLineCount++;
+      if (i - runStart >= bestEnd - bestStart && codeLineCount >= 2) {
+        bestStart = runStart;
+        bestEnd = i;
+      }
+    } else if (l.trim() === '' && runStart !== -1 && i + 1 < lines.length && isCodeLine(lines[i + 1]!)) {
+      continue;
+    } else {
+      runStart = -1;
+      codeLineCount = 0;
+    }
+  }
+
+  if (bestStart !== -1 && bestEnd - bestStart >= 1) {
+    const codeLines = lines.slice(bestStart, bestEnd + 1);
+    const code = codeLines.join('\n').trim();
+    const language = inferCodeLanguage(code);
+
+    const before = lines.slice(0, bestStart).join('\n').trim();
+    const after = lines.slice(bestEnd + 1).join('\n').trim();
+    const cleanedParts = [before, after].filter(Boolean);
+    const cleanedText = cleanedParts.join('\n').trim() || questionText;
+
+    return {
+      cleanedText,
+      codeSnippet: { code, language },
+    };
+  }
+
+  return { cleanedText: questionText };
+}
+
+function inferCodeLanguage(code: string): string {
+  if (/#include|printf\s*\(|scanf\s*\(|malloc\s*\(|int\s+main\s*\(/i.test(code)) return 'c';
+  if (/public\s+class|System\.out\.|private\s+\w+\s+\w+;|extends\s+\w+/i.test(code)) return 'java';
+  if (/\bSELECT\b[\s\S]*\bFROM\b|\bCREATE\s+TABLE\b|\bINSERT\s+INTO\b/i.test(code)) return 'sql';
+  if (/^\s*def\s+\w+\s*\(|print\s*\(.*\)\s*$|elif\s+/m.test(code)) return 'python';
+  if (/<\/?(?:div|html|body|table|form|script)\b/i.test(code)) return 'html';
+  if (/\b(?:const|let|var|function)\b|console\.log|=>/.test(code)) return 'javascript';
+  return 'c';
+}
+
+/**
+ * RFC-4180 compliant CSV/TSV line splitter handling quoted commas, tabs, and escaped quotes
+ */
+export function splitDelimitedRow(line: string, delimiter: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+/**
+ * Detects if raw pasted text looks like Quizlet TSV or semicolon-separated flashcards/MCQ rows.
+ */
+export function looksLikeQuizletOrTabular(text: string): 'tsv' | 'csv' | 'semi' | null {
+  const nonEmpty = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (nonEmpty.length < 2) return null;
+
+  // Avoid mistaking standard numbered exam text ("Question 1: ...") for tabular data
+  const numberedLines = nonEmpty.filter((l) => /^(?:Câu|Question|Bài|Q)\s*\d+/i.test(l)).length;
+  const tabLines = nonEmpty.filter((l) => l.includes('\t')).length;
+  if (tabLines >= Math.max(2, Math.floor(nonEmpty.length * 0.6))) {
+    return 'tsv';
+  }
+
+  if (numberedLines >= 2) return null;
+
+  // Semicolon Quizlet export (term;definition) without C/Java code semicolons
+  const hasCodeHints = /#include|int\s+main|printf\(|public\s+class|\{[\s\S]*\}/.test(text);
+  if (!hasCodeHints) {
+    const semiLines = nonEmpty.filter((l) => l.split(';').length === 2).length;
+    if (semiLines >= Math.max(2, Math.floor(nonEmpty.length * 0.7))) {
+      return 'semi';
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Parses CSV / TSV / Quizlet exports into structured OmniQuiz FE questions.
+ * Supports:
+ * 1) Structured CSV/TSV with header (Question, A, B, C, D, [E], [F], Answer, [Explanation])
+ * 2) Quizlet MCQ rows: "<question + A/B/C/D options>\t<answer letter(s) or answer text>"
+ * 3) Quizlet Term/Definition pairs: "<term>\t<definition>" -> builds 2–4 option quiz + flashcard
+ */
+export function parseTabularDocument(
+  rawText: string,
+  fileName: string,
+  format: 'csv' | 'tsv' | 'semi',
+  subjectHint?: string
+): {
+  examTitle: string;
+  description: string;
+  courseCode?: string;
+  durationMinutes: number;
+  questions: Question[];
+  warnings: ParserWarning[];
+  rawText: string;
+} {
+  const clean = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  const delimiter = format === 'tsv' ? '\t' : format === 'semi' ? ';' : ',';
+
+  // Merge multiline quoted cells for CSV/TSV safely
+  const logicalRows: string[] = [];
+  let buffer = '';
+  let quoteCount = 0;
+  for (const rawLine of clean.split('\n')) {
+    if (!buffer && !rawLine.trim()) continue;
+    buffer = buffer ? `${buffer}\n${rawLine}` : rawLine;
+    quoteCount += (rawLine.match(/"/g) || []).length;
+    if (quoteCount % 2 === 0) {
+      logicalRows.push(buffer);
+      buffer = '';
+      quoteCount = 0;
+    }
+  }
+  if (buffer.trim()) logicalRows.push(buffer);
+
+  const parsedRows = logicalRows
+    .map((r) => splitDelimitedRow(r, delimiter))
+    .filter((cols) => cols.some((c) => c.length > 0));
+
+  const examTitle = fileName.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ').trim() || 'Quizlet / CSV Exam';
+  const courseCode = subjectHint || detectFptCourseCode(examTitle);
+  const questions: Question[] = [];
+  const warnings: ParserWarning[] = [];
+
+  if (parsedRows.length === 0) {
+    return {
+      examTitle,
+      description: 'Không có dữ liệu câu hỏi.',
+      courseCode,
+      durationMinutes: 30,
+      questions,
+      warnings,
+      rawText: clean,
+    };
+  }
+
+  // Case 1: Structured MCQ spreadsheet (header row contains Question + Option/A/B + Answer)
+  const firstRowLower = parsedRows[0]!.map((c) => c.toLowerCase().trim());
+  const isStructuredHeader =
+    parsedRows[0]!.length >= 4 &&
+    (firstRowLower.some((h) => /^(?:question|câu hỏi|prompt|stem)$/.test(h)) ||
+      (firstRowLower.includes('a') && firstRowLower.includes('b')));
+
+  if (isStructuredHeader) {
+    const qCol = firstRowLower.findIndex((h) => /question|câu|prompt|stem|nội dung/.test(h));
+    const ansCol = firstRowLower.findIndex((h) => /answer|đáp án|key|correct/.test(h));
+    const expCol = firstRowLower.findIndex((h) => /explain|explanation|giải thích|lời giải/.test(h));
+
+    const optCols: number[] = [];
+    firstRowLower.forEach((h, i) => {
+      if (/^(?:option\s*)?[a-f]$|^opt[1-6]$|^đáp án [a-f]$/.test(h)) {
+        optCols.push(i);
+      }
+    });
+
+    for (let r = 1; r < parsedRows.length; r++) {
+      const row = parsedRows[r]!;
+      const qIdx = questions.length + 1;
+      const rawQ = row[qCol >= 0 ? qCol : 0] || '';
+      if (!rawQ.trim()) continue;
+
+      const options =
+        optCols.length >= 2
+          ? optCols.map((c) => row[c] || '').filter((v) => v.length > 0)
+          : row.slice(1, ansCol > 1 ? ansCol : Math.min(row.length, 7)).filter((v) => v.length > 0);
+
+      const rawAns = ansCol >= 0 ? row[ansCol] || '' : '';
+      let correctAnswer = parseLetterAnswerIndices(rawAns).filter((i) => i < options.length);
+      if (correctAnswer.length === 0 && rawAns.trim()) {
+        // Try matching answer text against options
+        const matchedIdx = options.findIndex(
+          (o) => o.trim().toLowerCase() === rawAns.trim().toLowerCase()
+        );
+        if (matchedIdx >= 0) correctAnswer = [matchedIdx];
+      }
+
+      const { cleanedText, codeSnippet } = detectAndExtractCodeSnippet(rawQ.trim());
+      const expectedAnswerCount =
+        detectExpectedAnswerCount(cleanedText) ??
+        (correctAnswer.length > 1 ? correctAnswer.length : undefined);
+      const qType: QuestionType =
+        correctAnswer.length > 1 || (expectedAnswerCount ?? 1) > 1 ? 'multiple' : 'single';
+
+      if (options.length < 2) {
+        warnings.push({
+          questionIndex: qIdx,
+          type: 'missing_options',
+          message: `Câu ${qIdx} chỉ có ${options.length} lựa chọn.`,
+        });
+      }
+      if (correctAnswer.length === 0) {
+        warnings.push({
+          questionIndex: qIdx,
+          type: 'missing_answer',
+          message: `Câu ${qIdx} chưa xác định được đáp án đúng.`,
+        });
+      }
+
+      questions.push({
+        id: `q_tab_${qIdx}_${Date.now()}_${r}`,
+        index: qIdx,
+        text: cleanedText,
+        type: qType,
+        options,
+        correctAnswer,
+        expectedAnswerCount,
+        explanation: expCol >= 0 && row[expCol] ? row[expCol] : undefined,
+        subject: courseCode || 'FE',
+        codeSnippet,
+        rawText: row.join(delimiter),
+      });
+    }
+
+    return {
+      examTitle,
+      description: `Nhập từ ${format.toUpperCase()} (${questions.length} câu hỏi)`,
+      courseCode,
+      durationMinutes: Math.max(15, Math.min(90, questions.length)),
+      questions,
+      warnings,
+      rawText: clean,
+    };
+  }
+
+  // Case 2: Quizlet 2-column rows (Term -> Definition)
+  // Skip header if row 0 is literally "Term,Definition" or "Question,Answer"
+  const startRow =
+    parsedRows.length > 1 &&
+    /^(?:term|question|front|câu hỏi)$/i.test(parsedRows[0]![0] || '') &&
+    /^(?:definition|answer|back|đáp án)$/i.test(parsedRows[0]![1] || '')
+      ? 1
+      : 0;
+
+  const validPairs = parsedRows
+    .slice(startRow)
+    .filter((cols) => cols.length >= 2 && (cols[0] || '').trim().length > 0);
+
+  const allDefinitions = Array.from(
+    new Set(validPairs.map((p) => (p[1] || '').trim()).filter(Boolean))
+  );
+
+  validPairs.forEach((cols, idx) => {
+    const qNum = idx + 1;
+    const term = (cols[0] || '').trim();
+    const def = (cols[1] || '').trim();
+    const extraExp = (cols[2] || '').trim() || undefined;
+
+    // Check if the Term column already embeds options A./B./C./D. (common FPT Quizlet sets!)
+    const embeddedCheck = normalizeInlineOptions(term);
+    const hasEmbeddedOpts = /(?:^|\n)\s*[\(\[]?[A-F][\)\]\.:\-]\s+/m.test(embeddedCheck);
+
+    if (hasEmbeddedOpts) {
+      const syntheticChunk = `${embeddedCheck}\nAnswer: ${def}`;
+      const parsed = parseSingleQuestionChunk(syntheticChunk, qNum, courseCode);
+      if (parsed && parsed.options.length >= 2) {
+        // If Answer wasn't a letter A-F, match definition text directly against option texts
+        if (parsed.correctAnswer.length === 0 && def) {
+          const matchIdx = parsed.options.findIndex(
+            (o) =>
+              o.trim().toLowerCase() === def.toLowerCase() ||
+              def.toLowerCase().includes(o.trim().toLowerCase())
+          );
+          if (matchIdx >= 0) parsed.correctAnswer = [matchIdx];
+        }
+        if (parsed.correctAnswer.length === 0) {
+          warnings.push({
+            questionIndex: qNum,
+            type: 'missing_answer',
+            message: `Câu ${qNum} chưa xác định được đáp án đúng.`,
+          });
+        }
+        delete parsed.hasExplicitAnswer;
+        questions.push(parsed);
+        return;
+      }
+    }
+
+    // Standard Quizlet flashcard term -> definition pair: synthesize 3 distractors from sibling definitions
+    const { cleanedText, codeSnippet } = detectAndExtractCodeSnippet(term);
+    const distractors = allDefinitions.filter((d) => d !== def);
+    // Deterministic spread of distractors so tests and reloads are predictable
+    const pickedDistractors: string[] = [];
+    for (let k = 0; k < distractors.length && pickedDistractors.length < 3; k++) {
+      const pick = distractors[(idx + k) % distractors.length]!;
+      if (!pickedDistractors.includes(pick)) pickedDistractors.push(pick);
+    }
+
+    const options = def ? [def, ...pickedDistractors] : pickedDistractors;
+    // Rotate correct answer position deterministically across options so answer isn't always A
+    let correctIdx = 0;
+    if (options.length > 1 && def) {
+      const targetPos = idx % options.length;
+      const tmp = options[targetPos]!;
+      options[targetPos] = options[0]!;
+      options[0] = tmp;
+      correctIdx = targetPos;
+    }
+
+    const correctAnswer = def ? [correctIdx] : [];
+    if (correctAnswer.length === 0) {
+      warnings.push({
+        questionIndex: qNum,
+        type: 'missing_answer',
+        message: `Câu ${qNum} chưa có định nghĩa / đáp án.`,
+      });
+    }
+
+    questions.push({
+      id: `q_ql_${qNum}_${Date.now()}_${idx}`,
+      index: qNum,
+      text: cleanedText,
+      type: 'single',
+      options: options.length >= 2 ? options : [def || '(Trống)', 'Không đúng'],
+      correctAnswer,
+      explanation: extraExp,
+      subject: courseCode || 'FE',
+      codeSnippet,
+      rawText: `${term}\t${def}`,
+    });
+  });
+
+  return {
+    examTitle,
+    description: `Nhập từ Quizlet / ${format.toUpperCase()} (${questions.length} câu hỏi)`,
+    courseCode,
+    durationMinutes: Math.max(15, Math.min(60, questions.length)),
+    questions,
+    warnings,
+    rawText: clean,
+  };
+}
+
+/**
+ * 5. Main Heuristic Tokenizer for FPT FE Documents (DOCX, PDF, TXT, Paste)
  */
 export function tokenizeExamDocument(
   rawText: string,
@@ -724,21 +1192,29 @@ export function tokenizeExamDocument(
 ): {
   examTitle: string;
   description: string;
+  courseCode?: string;
   durationMinutes: number;
   questions: Question[];
   warnings: ParserWarning[];
   rawText: string;
 } {
-  let clean = rawText
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .replace(/[\u00A0\u1680\u180E\u2000-\u200A\u200B\u200C\u200D\u2028\u2029\u202F\u205F\u3000\uFEFF]/g, ' ')
-    .trim();
+  const clean = stripPdfNoiseLines(
+    rawText
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .replace(/[\u00A0\u1680\u180E\u2000-\u200A\u200B\u200C\u200D\u2028\u2029\u202F\u205F\u3000\uFEFF]/g, ' ')
+      .trim()
+  );
 
-  // Extract Metadata if headers exist: [TITLE]: ..., [TIME]: ...
-  let examTitle = fileName.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
+  // Auto-detect Quizlet TSV / semicolon format when pasted as plain text
+  const tabularKind = looksLikeQuizletOrTabular(clean);
+  if (tabularKind) {
+    return parseTabularDocument(clean, fileName, tabularKind, subjectHint);
+  }
+
+  let examTitle = fileName.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ').trim();
   let description = '';
-  let durationMinutes = 45;
+  let durationMinutes = 60;
 
   const titleMatch = clean.match(/\[(?:TITLE|TIÊU ĐỀ)\]:\s*([^\n]+)/i);
   if (titleMatch?.[1]) examTitle = titleMatch[1].trim();
@@ -749,8 +1225,9 @@ export function tokenizeExamDocument(
   const timeMatch = clean.match(/\[(?:TIME|THỜI GIAN)\]:\s*(\d+)/i);
   if (timeMatch?.[1]) durationMinutes = parseInt(timeMatch[1], 10);
 
-  // Check for Reading Comprehension Passage
-  let globalPassage: string | undefined = undefined;
+  const courseCode = subjectHint || detectFptCourseCode(`${examTitle} ${fileName}`);
+
+  let globalPassage: string | undefined;
   const passageMatch = clean.match(
     /(?:Đoạn văn đọc hiểu|Read the following passage|Passage)[:\s]*\n([\s\S]+?)(?=\n\s*(?:(?:Câu|Question|Bài)\s*\d+|\d+[\.:\)\/]))/i
   );
@@ -758,20 +1235,16 @@ export function tokenizeExamDocument(
     globalPassage = passageMatch[1].trim();
   }
 
-  // Extract End-of-File Answer Key Table and Explanations
   const {
     answerMap: endAnswerKey,
-    trueFalseMap: endTrueFalseKey,
-    shortAnswerMap: endShortKey,
     explanationMap: endExplanationKey,
     cleanText: questionBodyText,
   } = extractEndOfFileAnswerKey(clean);
 
-  // Pre-normalize horizontal/inline options using sequential anchor splitting
   const bodyWithNormalizedOptions = normalizeInlineOptions(questionBodyText);
 
-  // Flexible question split regex: matches "Câu 1:", "Question 1.", "Bài 1 -", "1.", "1)", "Q1:"
-  const questionSplitRegex = /(?=(?:\n|^)\s*(?:(?:Câu\s*hỏi|Câu|Question|Bài|Q)\s*\d+[:.\s/—–\)-]+|\d+(?:\([^)]*\))?[:.\s/—–\)>]\s+(?=[A-ZÀ-Ỹ$\*0-9(])|Q\d+[:.\s]+))/iu;
+  const questionSplitRegex =
+    /(?=(?:\n|^)\s*(?:(?:Câu\s*hỏi|Câu|Question|Bài|Q)\s*\d+[:.\s/—–\)-]+|\d+(?:\([^)]*\))?[.)/>]\s+(?=[A-ZÀ-Ỹa-zà-ỹ$\*0-9(`"#])|Q\d+[:.\s]+))/iu;
   const rawChunks = bodyWithNormalizedOptions.split(questionSplitRegex);
 
   const questions: Question[] = [];
@@ -780,85 +1253,70 @@ export function tokenizeExamDocument(
 
   for (const chunk of rawChunks) {
     const trimmed = chunk.trim();
-    if (!trimmed || trimmed.length < 8) continue;
+    if (!trimmed || trimmed.length < 6) continue;
 
-    // Filter out preamble headers or pure metadata blocks
     const hasQuestionPrefix = /^(?:(?:Câu\s*hỏi|Câu|Question|Bài|Q)\s*\d+|Q\d+|\d+[:.)/>-])/i.test(trimmed);
-    const hasOptions = /(?:^[A-Da-d][:.)]|^O:|^\[CORRECT_OPT\])/m.test(trimmed);
-    if (!hasQuestionPrefix && !hasOptions) {
-      continue;
-    }
+    const hasOptions = /(?:^[\(\[]?[A-Fa-f][\)\]\.:\-]\s+|^O:|^\[CORRECT_OPT\])/m.test(trimmed);
+    if (!hasQuestionPrefix && !hasOptions) continue;
 
-    // Attach diagram strictly by positional [EMBEDDED_IMG:...] token in this question chunk
-    const { cleanedChunk, diagramUrl: assignedDiagram } = extractEmbeddedImgFromChunk(trimmed, diagramBlobs);
+    // Extract original question number if present for matching End-of-File Answer Key
+    const origNumMatch = trimmed.match(/^(?:(?:Câu\s*hỏi|Câu|Question|Bài|Q)\s*(\d+)|(\d+)[:.)/>-])/i);
+    const origNum = parseInt(origNumMatch?.[1] || origNumMatch?.[2] || String(questionCounter), 10);
+
+    const { cleanedChunk, diagramUrl: assignedDiagram } = extractEmbeddedImgFromChunk(
+      trimmed,
+      diagramBlobs
+    );
 
     const parsedQ = parseSingleQuestionChunk(
       cleanedChunk,
       questionCounter,
-      subjectHint,
+      courseCode || subjectHint,
       globalPassage,
       assignedDiagram
     );
 
     if (parsedQ) {
-      // 1. Attach explanation from end-of-file explanation section if not already present
-      if (!parsedQ.explanation && endExplanationKey.has(questionCounter)) {
-        parsedQ.explanation = endExplanationKey.get(questionCounter);
+      // Attach end-of-file explanation
+      const expKey = endExplanationKey.get(origNum) ?? endExplanationKey.get(questionCounter);
+      if (!parsedQ.explanation && expKey) {
+        parsedQ.explanation = expKey;
       }
 
-      // 2. Attach answers for Part I (Multiple Choice)
-      if (
-        (parsedQ.type === 'single' || parsedQ.type === 'multiple' || parsedQ.type === 'multiple_choice') &&
-        (parsedQ.correctAnswer.length === 0 ||
-          (parsedQ.correctAnswer.length === 1 && parsedQ.correctAnswer[0] === 0 && !parsedQ.hasExplicitAnswer)) &&
-        endAnswerKey.has(questionCounter)
-      ) {
-        const tableAns = endAnswerKey.get(questionCounter);
-        if (tableAns) {
-          parsedQ.correctAnswer = tableAns;
-          parsedQ.hasExplicitAnswer = true;
-        }
-      }
-
-      // 3. Attach answers for Part II (True/False Group)
-      if (parsedQ.type === 'true_false_group' && endTrueFalseKey.has(questionCounter)) {
-        const tfAns = endTrueFalseKey.get(questionCounter)!;
-        if (parsedQ.subItems) {
-          parsedQ.subItems.forEach((sub) => {
-            if (tfAns[sub.id] !== undefined) {
-              sub.isCorrect = tfAns[sub.id];
+      // Attach end-of-file answer key (A–F, single or multiple) if not already found inline
+      if (!parsedQ.hasExplicitAnswer) {
+        const tableAns = endAnswerKey.get(origNum) ?? endAnswerKey.get(questionCounter);
+        if (tableAns && tableAns.length > 0) {
+          const validAns = tableAns.filter((idx) => idx < parsedQ.options.length);
+          if (validAns.length > 0) {
+            parsedQ.correctAnswer = validAns;
+            parsedQ.hasExplicitAnswer = true;
+            if (validAns.length > 1) {
+              parsedQ.type = 'multiple';
+              parsedQ.expectedAnswerCount = parsedQ.expectedAnswerCount ?? validAns.length;
             }
-          });
-          parsedQ.correctAnswer = parsedQ.subItems
-            .map((sub, i) => (sub.isCorrect ? i : -1))
-            .filter((i) => i >= 0);
-          parsedQ.hasExplicitAnswer = true;
+          }
         }
       }
 
-      // 4. Attach answers for Part III (Short Answer)
-      if (parsedQ.type === 'short_answer' && endShortKey.has(questionCounter)) {
-        parsedQ.shortAnswerKey = endShortKey.get(questionCounter);
-        parsedQ.hasExplicitAnswer = true;
-      }
-
-      // Validation warnings
-      if (
-        (parsedQ.type === 'single' || parsedQ.type === 'multiple_choice') &&
-        parsedQ.options.length < 4
-      ) {
+      // Validation warnings — NEVER silently fall back to [0] (option A)!
+      if (parsedQ.type !== 'short_answer' && parsedQ.options.length < 2) {
         warnings.push({
           questionIndex: parsedQ.index,
           type: 'missing_options',
-          message: `Câu ${parsedQ.index} có ${parsedQ.options.length}/4 đáp án.`,
+          message: `Câu ${parsedQ.index} chỉ có ${parsedQ.options.length} phương án lựa chọn.`,
         });
       }
 
-      if (!parsedQ.hasExplicitAnswer) {
+      if (
+        !parsedQ.hasExplicitAnswer ||
+        (parsedQ.type !== 'short_answer' && parsedQ.correctAnswer.length === 0)
+      ) {
+        parsedQ.correctAnswer = [];
         warnings.push({
           questionIndex: parsedQ.index,
           type: 'missing_answer',
-          message: `Câu ${parsedQ.index} chưa có đáp án đúng (tự động gán lựa chọn đầu).`,
+          message: `Câu ${parsedQ.index} chưa có đáp án đúng — cần chọn trong màn hình rà soát hoặc Nhập nhanh chuỗi đáp án.`,
         });
       }
 
@@ -869,9 +1327,10 @@ export function tokenizeExamDocument(
   }
 
   return {
-    examTitle: examTitle || 'Đề thi trắc nghiệm OmniQuiz PRO',
-    description: description || `Bộ đề gồm ${questions.length} câu hỏi tự động bóc tách`,
-    durationMinutes: durationMinutes || Math.max(15, questions.length * 2),
+    examTitle: examTitle || 'Đề ôn tập FE',
+    description: description || `Bộ đề gồm ${questions.length} câu hỏi chuẩn hóa cho ôn thi FE`,
+    courseCode,
+    durationMinutes: durationMinutes || 60,
     questions,
     warnings,
     rawText: clean,
@@ -883,8 +1342,8 @@ interface ParsedQuestionWithFlag extends Question {
 }
 
 /**
- * Parse an isolated question chunk into Question entity supporting 3 types:
- * multiple_choice, true_false_group, and short_answer.
+ * Parses an isolated question chunk into an OmniQuiz FE Question entity (2–6 options A–F, single/multi, code snippet).
+ * Strictly sets correctAnswer = [] if no explicit answer is present.
  */
 function parseSingleQuestionChunk(
   chunk: string,
@@ -895,8 +1354,8 @@ function parseSingleQuestionChunk(
 ): ParsedQuestionWithFlag | null {
   const lines = chunk
     .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0);
   if (lines.length === 0) return null;
 
   let questionText = '';
@@ -905,174 +1364,129 @@ function parseSingleQuestionChunk(
   let hasExplicitAnswer = false;
   let explanation = '';
   let questionType: QuestionType = 'single';
-  let shortAnswerKey: string | undefined = undefined;
-  let subItems: TrueFalseSubItem[] | undefined = undefined;
-  const localPassage = globalPassage;
-  let codeSnippet: { code: string; language: string } | undefined = undefined;
+  let inOptions = false;
+  let inCodeFence = false;
 
-  // Check code block ```lang ... ```
-  const codeMatch = chunk.match(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/);
-  if (codeMatch?.[2]) {
-    codeSnippet = {
-      code: codeMatch[2].trim(),
-      language: codeMatch[1]?.trim() || 'plaintext',
-    };
-  }
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i]!;
+    let line = rawLine.trim();
 
-  // 1. Detect standard ABCD options (Strictly UPPERCASE A-D without /i flag so it never confuses lowercase a-d sub-items)
-  const hasABCDOptions = /^\s*(?:\[CORRECT_OPT\]\s*)?[A-D][\.:\)]/m.test(chunk);
-
-  // 2. Detect True/False Group (Part II sub-items a), b), c), d))
-  // Sub-items specifically start with lowercase [a-d] without case-insensitivity
-  const subItemLines = lines.filter((l) => /^\s*(?:\[CORRECT_OPT\]\s*)?[\(\[]?[a-d][\)\]\.:\-]\s+/.test(l));
-  const hasTfPreamble = /(?:đúng\s*[-/]?\s*sai|true\s*[-/]?\s*false|Đ\/S)/i.test(chunk);
-  const hasTfMarkers = /\((?:đúng|sai|true|false|[ĐS])\)/i.test(chunk);
-  const isTrueFalseGroup =
-    !hasABCDOptions && subItemLines.length >= 2 && (hasTfPreamble || hasTfMarkers || subItemLines.length === 4);
-
-  // 3. Detect Short Answer (Part III - no A/B/C/D, no sub-items, and has "Đáp số:" / "Đáp án:" with value)
-  const shortAnsMatch = chunk.match(/(?:Đáp\s*số|Đáp\s*án|Key|Kết\s*quả)[:\s]+([+-]?\d+(?:[.,]\d+)?|[a-zA-Z0-9_-]+)/i);
-  const isShortAnswer = !hasABCDOptions && !isTrueFalseGroup && !!shortAnsMatch;
-
-  if (isTrueFalseGroup) {
-    questionType = 'true_false_group';
-    subItems = [];
-    const detectedSubs: TrueFalseSubItem[] = [];
-
-    for (let i = 0; i < lines.length; i++) {
-      let line = lines[i]!;
-
-      // Check explanation
-      const expMatch = line.match(/(?:Lời\s*giải|Explanation|HD|Hướng\s*dẫn|Giải\s*thích)[:\s]+([\s\S]*)/i);
-      if (expMatch) {
-        explanation = lines.slice(i).join('\n').replace(/^(?:Lời\s*giải|Explanation|HD|Hướng\s*dẫn|Giải\s*thích)[:\s]*/i, '').trim();
-        break;
+    // Keep track of markdown code fences so lines inside ```...``` aren't misread as options/answers
+    if (line.startsWith('```')) {
+      inCodeFence = !inCodeFence;
+      if (!inOptions) {
+        questionText = questionText ? `${questionText}\n${rawLine}` : rawLine;
+      } else if (options.length > 0) {
+        options[options.length - 1] = `${options[options.length - 1]}\n${rawLine}`;
       }
-
-      let isCorrect = false;
-      if (line.startsWith('[CORRECT_OPT]')) {
-        isCorrect = true;
-        line = line.replace(/^\[CORRECT_OPT\]\s*/, '');
-      }
-
-      const subMatch = line.match(/^\s*[\(\[]?([a-d])[\)\]\.:\-]\s*(.*)/i);
-      if (subMatch) {
-        const subId = (subMatch[1] ?? 'a').toLowerCase() as 'a' | 'b' | 'c' | 'd';
-        let subText = (subMatch[2] ?? '').trim();
-
-        if (/\((?:đáp\s*án\s*đúng|đúng|true|Đ)\)\s*$/i.test(subText)) {
-          isCorrect = true;
-          subText = subText.replace(/\((?:đáp\s*án\s*đúng|đúng|true|Đ)\)\s*$/i, '').trim();
-        } else if (/\((?:sai|false|S)\)\s*$/i.test(subText)) {
-          isCorrect = false;
-          subText = subText.replace(/\((?:sai|false|S)\)\s*$/i, '').trim();
-        }
-
-        detectedSubs.push({ id: subId, text: subText, isCorrect });
-        options.push(`${subId.toUpperCase()}. ${subText}`);
-      } else if (detectedSubs.length === 0) {
-        // Still accumulating question title
-        const cleanLine = line
-          .replace(/^(?:(?:Câu\s*hỏi|Câu|Question|Bài|Q)\s*\d+[:.\s/—–\)-]*|\d+(?:\([^)]*\))?[:.\s/—–\)>]\s*)/i, '')
-          .trim();
-        if (cleanLine) {
-          questionText = questionText ? `${questionText}\n${cleanLine}` : cleanLine;
-        }
-      }
+      continue;
     }
 
-    subItems = detectedSubs;
-    correctAnswers = subItems.map((s, idx) => (s.isCorrect ? idx : -1)).filter((idx) => idx >= 0);
-    hasExplicitAnswer = isCorrectOptionFound(chunk);
-  } else if (isShortAnswer) {
-    questionType = 'short_answer';
-    shortAnswerKey = shortAnsMatch ? shortAnsMatch[1]?.trim() : undefined;
-    hasExplicitAnswer = !!shortAnswerKey;
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]!;
-      const expMatch = line.match(/(?:Lời\s*giải|Explanation|HD|Hướng\s*dẫn|Giải\s*thích)[:\s]+([\s\S]*)/i);
-      if (expMatch) {
-        explanation = lines.slice(i).join('\n').replace(/^(?:Lời\s*giải|Explanation|HD|Hướng\s*dẫn|Giải\s*thích)[:\s]*/i, '').trim();
-        break;
+    if (inCodeFence) {
+      if (!inOptions) {
+        questionText = questionText ? `${questionText}\n${rawLine}` : rawLine;
+      } else if (options.length > 0) {
+        options[options.length - 1] = `${options[options.length - 1]}\n${rawLine}`;
       }
-      if (!/(?:Đáp\s*số|Đáp\s*án|Key|Kết\s*quả)[:\s]+/i.test(line)) {
-        const cleanLine = line
-          .replace(/^(?:(?:Câu\s*hỏi|Câu|Question|Bài|Q)\s*\d+[:.\s/—–\)-]*|\d+(?:\([^)]*\))?[:.\s/—–\)>]\s*)/i, '')
-          .trim();
-        if (cleanLine) {
-          questionText = questionText ? `${questionText}\n${cleanLine}` : cleanLine;
+      continue;
+    }
+
+    // Legacy Tag Format: Q:, T:, O:, A:, E:
+    if (line.startsWith('Q:')) {
+      questionText = line.substring(2).trim();
+      continue;
+    }
+    if (line.startsWith('T:')) {
+      const typeStr = line.substring(2).trim().toLowerCase();
+      if (typeStr.includes('multi')) questionType = 'multiple';
+      else if (typeStr.includes('true') || typeStr.includes('tf')) questionType = 'true_false';
+      continue;
+    }
+    if (line.startsWith('O:')) {
+      options.push(line.substring(2).trim());
+      inOptions = true;
+      continue;
+    }
+    if (line.startsWith('A:')) {
+      const ansStr = line.substring(2).trim();
+      const nums = ansStr
+        .split(',')
+        .map((s) => parseInt(s.trim(), 10))
+        .filter((n) => !isNaN(n));
+      if (nums.length > 0) {
+        correctAnswers = nums;
+        hasExplicitAnswer = true;
+      } else {
+        const letters = parseLetterAnswerIndices(ansStr);
+        if (letters.length > 0) {
+          correctAnswers = letters;
+          hasExplicitAnswer = true;
         }
       }
+      continue;
     }
-  } else {
-    // 3. Standard Part I Multiple Choice (ABCD)
-    let inOptions = false;
+    if (line.startsWith('E:')) {
+      explanation = lines.slice(i).join('\n').replace(/^E:\s*/, '').trim();
+      break;
+    }
 
-    for (let i = 0; i < lines.length; i++) {
-      let line = lines[i]!;
-
-      // Tag format: Q:, T:, O:, A:, E:
-      if (line.startsWith('Q:')) {
-        questionText = line.substring(2).trim();
-        continue;
-      }
-      if (line.startsWith('T:')) {
-        const typeStr = line.substring(2).trim().toLowerCase();
-        if (typeStr.includes('multi')) questionType = 'multiple';
-        else if (typeStr.includes('true') || typeStr.includes('tf')) questionType = 'true_false';
-        continue;
-      }
-      if (line.startsWith('O:')) {
-        options.push(line.substring(2).trim());
-        inOptions = true;
-        continue;
-      }
-      if (line.startsWith('A:')) {
-        const ansStr = line.substring(2).trim();
-        correctAnswers = parseAnswerIndices(ansStr);
+    // Inline Answer patterns supporting A–F & multi-select:
+    // "Answer: A, C, E", "Đáp án: B, D", "=> A, C", "Key: F", "ANS: B", "Chọn A, D"
+    const ansMatch = line.match(
+      /^(?:(?:Đáp\s*án(?:\s*đúng)?|Answers?|Ans|Key|Correct(?:\s+answers?)?|Chọn)\s*[:=\-–>]+|=>\s*)\s*([A-Fa-f](?:[\s,/&+]*[A-Fa-f])*(?:\s*(?:and|và)\s*[A-Fa-f])*)\s*$/i
+    );
+    if (ansMatch?.[1]) {
+      const parsed = parseLetterAnswerIndices(ansMatch[1]);
+      if (parsed.length > 0) {
+        correctAnswers = parsed;
         hasExplicitAnswer = true;
-        continue;
       }
-      if (line.startsWith('E:')) {
-        explanation = lines.slice(i).join('\n').replace(/^E:\s*/, '').trim();
-        break;
-      }
+      continue;
+    }
 
-      // Standard format: "Đáp án: A", "Chọn B", "Key: C"
-      const ansMatch = line.match(/(?:Đáp\s*án(?:\s*đúng)?|Answer|Key|Chọn)[:\s]+([A-D0-9,\s]+)/i);
-      if (ansMatch?.[1]) {
-        correctAnswers = parseLetterAnswerIndices(ansMatch[1].trim());
-        hasExplicitAnswer = true;
-        continue;
-      }
+    // Explanation patterns
+    const expMatch = line.match(
+      /^(?:Lời\s*giải|Explanation|Explain|HD|Hướng\s*dẫn|Giải\s*thích|Note)\s*[:\-]\s*([\s\S]*)/i
+    );
+    if (expMatch) {
+      explanation = lines
+        .slice(i)
+        .join('\n')
+        .replace(/^(?:Lời\s*giải|Explanation|Explain|HD|Hướng\s*dẫn|Giải\s*thích|Note)\s*[:\-]\s*/i, '')
+        .trim();
+      break;
+    }
 
-      const expMatch = line.match(/(?:Lời\s*giải|Explanation|HD|Hướng\s*dẫn|Giải\s*thích)[:\s]+([\s\S]*)/i);
-      if (expMatch) {
-        explanation = lines.slice(i).join('\n').replace(/^(?:Lời\s*giải|Explanation|HD|Hướng\s*dẫn|Giải\s*thích)[:\s]*/i, '').trim();
-        break;
-      }
+    // Option markers A–F (accepts A., A), (A), [A], a., a), *A., [CORRECT_OPT] A.)
+    let isCorrectOption = false;
+    if (line.startsWith('[CORRECT_OPT]')) {
+      isCorrectOption = true;
+      line = line.replace(/^\[CORRECT_OPT\]\s*/, '');
+    } else if (/^\*\s*[\(\[]?[A-Fa-f][\)\]\.:\-]/i.test(line)) {
+      isCorrectOption = true;
+      line = line.replace(/^\*\s*/, '');
+    }
 
-      let isCorrectOption = false;
-      if (line.startsWith('[CORRECT_OPT]')) {
-        isCorrectOption = true;
-        line = line.replace(/^\[CORRECT_OPT\]\s*/, '');
-      } else if (/^\*\s*[A-D][\.:\)]/i.test(line)) {
-        isCorrectOption = true;
-        line = line.replace(/^\*\s*/, '');
-      }
+    const optionMatch = line.match(/^(?:\(([A-Fa-f])\)|\[([A-Fa-f])\]|([A-Fa-f])[:.)])\s*(.*)/);
+    if (optionMatch) {
+      const matchedLetter = (optionMatch[1] || optionMatch[2] || optionMatch[3] || '').toUpperCase();
+      const expectedIdx = LETTER_TO_INDEX[matchedLetter];
 
-      const optionMatch = line.match(/^(?:(?:\(([A-D])\)|\[([A-D])\]|([A-D])[:.)]))\s*(.*)/i);
-      if (optionMatch) {
+      // Guard against false-positive option match (e.g. a prose line starting with "A." inside stem before any A option, or letter jump > 1 unless starting at A)
+      const isValidOptionProgression =
+        (options.length === 0 && expectedIdx === 0) ||
+        (options.length > 0 && expectedIdx !== undefined && expectedIdx === options.length && options.length < 6);
+
+      if (isValidOptionProgression) {
         inOptions = true;
         let optText = (optionMatch[4] ?? '').trim();
 
         if (/\((?:đáp\s*án\s*đúng|đúng|correct)\)\s*$/i.test(optText)) {
           isCorrectOption = true;
           optText = optText.replace(/\((?:đáp\s*án\s*đúng|đúng|correct)\)\s*$/i, '').trim();
-        } else if (/\*\s*$/.test(optText)) {
+        } else if (/\s*(?:✓|✔|\*)\s*$/.test(optText)) {
           isCorrectOption = true;
-          optText = optText.replace(/\*\s*$/, '').trim();
+          optText = optText.replace(/\s*(?:✓|✔|\*)\s*$/, '').trim();
         }
 
         const currentOptIdx = options.length;
@@ -1086,78 +1500,69 @@ function parseSingleQuestionChunk(
         }
         continue;
       }
+    }
 
-      // Accumulate question title
-      if (!inOptions) {
-        const cleanLine = line
-          .replace(/^(?:(?:Câu\s*hỏi|Câu|Question|Bài|Q)\s*\d+[:.\s/—–\)-]*|\d+(?:\([^)]*\))?[:.\s/—–\)>]\s*)/i, '')
-          .trim();
-        if (cleanLine) {
-          questionText = questionText ? `${questionText}\n${cleanLine}` : cleanLine;
-        }
-      } else {
-        // Line continuation for previous option
-        if (options.length > 0) {
-          const lastIdx = options.length - 1;
-          options[lastIdx] = `${options[lastIdx]}\n${line}`;
-        }
+    // Accumulate question stem or multiline option continuation
+    if (!inOptions) {
+      const cleanLine =
+        !questionText
+          ? rawLine
+              .trim()
+              .replace(
+                /^(?:(?:Câu\s*hỏi|Câu|Question|Bài|Q)\s*\d+[:.\s/—–\)-]*|\d+(?:\([^)]*\))?[:.\s/—–\)>]\s*)/i,
+                ''
+              )
+              .trim()
+          : rawLine;
+      if (cleanLine.trim()) {
+        questionText = questionText ? `${questionText}\n${cleanLine}` : cleanLine;
       }
-    }
-
-    if (options.length === 0) {
-      options.push('Đúng (True)', 'Sai (False)');
-      questionType = 'true_false';
-    }
-
-    if (correctAnswers.length === 0) {
-      correctAnswers = [0];
-    } else if (correctAnswers.length > 1) {
-      questionType = 'multiple';
-    } else {
-      questionType = 'single';
+    } else if (options.length > 0) {
+      const lastIdx = options.length - 1;
+      options[lastIdx] = `${options[lastIdx]}\n${line}`;
     }
   }
 
-  // Fallback questionText
-  if (!questionText && lines.length > 0) {
-    questionText = (lines[0] ?? '').replace(
-      /^(?:(?:Câu\s*hỏi|Câu|Question|Bài|Q)\s*\d+[:.\s/—–\)-]*|\d+(?:\([^)]*\))?[:.\s/—–\)>]\s*)/i,
-      ''
-    );
+  // Skip malformed chunks with no text and no options
+  if (!questionText.trim() && options.length === 0) return null;
+
+  // Validate answer indices within option bounds
+  if (options.length > 0) {
+    correctAnswers = Array.from(new Set(correctAnswers))
+      .filter((idx) => idx >= 0 && idx < options.length)
+      .sort((a, b) => a - b);
+  }
+
+  // Auto-detect programming code snippets in stem
+  const { cleanedText, codeSnippet } = detectAndExtractCodeSnippet(questionText.trim());
+
+  // Detect expectedAnswerCount from prompt text or multiple correct answers
+  const promptExpected = detectExpectedAnswerCount(cleanedText);
+  const expectedAnswerCount =
+    promptExpected ?? (correctAnswers.length > 1 ? correctAnswers.length : undefined);
+
+  if (correctAnswers.length > 1 || (expectedAnswerCount ?? 1) > 1) {
+    questionType = 'multiple';
+  } else if (options.length === 2 && /true|đúng/i.test(options[0] || '') && /false|sai/i.test(options[1] || '')) {
+    questionType = 'true_false';
+  } else {
+    questionType = 'single';
   }
 
   return {
     id: `q_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
     index,
-    text: questionText.trim(),
+    text: cleanedText,
     type: questionType,
     options,
     correctAnswer: correctAnswers,
-    shortAnswerKey,
-    subItems,
-    hasExplicitAnswer,
+    expectedAnswerCount,
+    hasExplicitAnswer: hasExplicitAnswer && correctAnswers.length > 0,
     explanation: explanation.trim() || undefined,
-    passage: localPassage,
-    subject: subjectHint || 'Chung',
+    passage: globalPassage,
+    subject: subjectHint || 'FE',
     imageUrl: diagramUrl,
     codeSnippet,
     rawText: chunk.trim(),
   };
-}
-
-function isCorrectOptionFound(chunk: string): boolean {
-  return /\[CORRECT_OPT\]|\((?:đáp\s*án\s*đúng|đúng|true|Đ)\)/i.test(chunk);
-}
-
-function parseAnswerIndices(ansStr: string): number[] {
-  return ansStr
-    .split(',')
-    .map((s) => parseInt(s.trim(), 10))
-    .filter((n) => !isNaN(n));
-}
-
-function parseLetterAnswerIndices(lettersStr: string): number[] {
-  const letters = lettersStr.toUpperCase().replace(/[^A-D]/g, '').split('');
-  const map: Record<string, number> = { A: 0, B: 1, C: 2, D: 3 };
-  return letters.map((l) => map[l]).filter((idx): idx is number => idx !== undefined);
 }

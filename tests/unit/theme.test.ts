@@ -1,157 +1,63 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { themeManager, THEMES_LIST } from '../../src/features/theme/theme-manager';
 
-// Setup DOM & Storage mocks before importing modules
-const mockStorage: Record<string, string> = {};
-const mockClassList = new Set<string>();
+describe('ThemeManager — 3 WCAG Themes (Dark, Light, Sepia) & Font Scale', () => {
+  const storage = new Map<string, string>();
 
-const mockDocument = {
-  documentElement: {
-    style: {
-      setProperty: () => {},
-    },
-  },
-  body: {
-    className: '',
-    classList: {
-      add: (cls: string) => mockClassList.add(cls),
-      remove: (cls: string) => mockClassList.delete(cls),
-      contains: (cls: string) => mockClassList.has(cls),
-      toggle: (cls: string, force?: boolean) => {
-        if (force === undefined) {
-          if (mockClassList.has(cls)) mockClassList.delete(cls);
-          else mockClassList.add(cls);
-        } else if (force) {
-          mockClassList.add(cls);
-        } else {
-          mockClassList.delete(cls);
-        }
-      },
-    },
-    appendChild: () => {},
-  },
-  querySelector: () => null,
-  querySelectorAll: () => [],
-  getElementById: () => null,
-  createElement: () => ({ name: '', content: '' }),
-  head: { appendChild: () => {} },
-  addEventListener: () => {},
-};
-
-const mockLocalStorage = {
-  getItem: (key: string) => mockStorage[key] ?? null,
-  setItem: (key: string, val: string) => { mockStorage[key] = String(val); },
-  removeItem: (key: string) => { delete mockStorage[key]; },
-  clear: () => {
-    for (const k of Object.keys(mockStorage)) delete mockStorage[k];
-  },
-};
-
-Object.defineProperty(globalThis, 'document', {
-  value: mockDocument,
-  writable: true,
-  configurable: true,
-});
-
-Object.defineProperty(globalThis, 'localStorage', {
-  value: mockLocalStorage,
-  writable: true,
-  configurable: true,
-});
-
-Object.defineProperty(globalThis, 'window', {
-  value: {
-    matchMedia: () => ({ matches: false }),
-    addEventListener: () => {},
-    localStorage: mockLocalStorage,
-    document: mockDocument,
-  },
-  writable: true,
-  configurable: true,
-});
-
-import { themeManager, THEMES_LIST, getThemeConfig, type ThemeId } from '../../src/features/theme/theme-manager';
-
-describe('ThemeManager & Gaming Live Wallpaper Engine', () => {
   beforeEach(() => {
-    mockClassList.clear();
-    mockLocalStorage.clear();
+    storage.clear();
+    (globalThis as unknown as { localStorage: Storage }).localStorage = {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        storage.set(k, v);
+      },
+      removeItem: (k: string) => {
+        storage.delete(k);
+      },
+      clear: () => storage.clear(),
+      key: () => null,
+      length: 0,
+    };
   });
 
-  it('correctly validates supported theme IDs', () => {
-    expect(themeManager.isValidTheme('academic')).toBe(true);
-    expect(themeManager.isValidTheme('playful')).toBe(true);
-    expect(themeManager.isValidTheme('cyberpunk')).toBe(true);
-    expect(themeManager.isValidTheme('emerald')).toBe(true);
-    expect(themeManager.isValidTheme('minimalist')).toBe(true);
+  it('exposes exactly 3 clean themes: dark, light, sepia', () => {
+    expect(THEMES_LIST.map((t) => t.id)).toEqual(['dark', 'light', 'sepia']);
+    expect(themeManager.isValidTheme('dark')).toBe(true);
+    expect(themeManager.isValidTheme('light')).toBe(true);
     expect(themeManager.isValidTheme('sepia')).toBe(true);
-    expect(themeManager.isValidTheme('unknown-theme')).toBe(false);
+    expect(themeManager.isValidTheme('cyberpunk')).toBe(false);
   });
 
-  it('defaults to academic theme when localStorage is empty', () => {
-    expect(themeManager.getSavedTheme()).toBe('academic');
+  it('defaults to dark theme when localStorage is empty', () => {
+    expect(themeManager.getSavedTheme()).toBe('dark');
   });
 
-  it('restores stored theme from localStorage', () => {
-    mockLocalStorage.setItem('omniquiz_theme', 'cyberpunk');
-    expect(themeManager.getSavedTheme()).toBe('cyberpunk');
+  it('migrates legacy saved themes safely to dark/light/sepia', () => {
+    storage.set('omniquiz_theme', 'cyberpunk');
+    expect(themeManager.getSavedTheme()).toBe('dark');
+
+    storage.set('omniquiz_theme', 'academic');
+    expect(themeManager.getSavedTheme()).toBe('light');
+
+    storage.set('omniquiz_theme', 'sepia');
+    expect(themeManager.getSavedTheme()).toBe('sepia');
   });
 
-  it('applies theme by setting class on document.body and persisting to localStorage', () => {
-    themeManager.applyTheme('emerald', false);
-
-    expect(themeManager.getCurrentTheme()).toBe('emerald');
-    expect(mockClassList.has('theme-emerald')).toBe(true);
-    expect(mockLocalStorage.getItem('omniquiz_theme')).toBe('emerald');
-
-    // Switching to another theme cleans previous theme class
-    themeManager.applyTheme('sepia', false);
+  it('persists theme changes and cycles dark -> light -> sepia -> dark', () => {
+    themeManager.applyTheme('dark', false);
+    expect(themeManager.getCurrentTheme()).toBe('dark');
+    themeManager.cycleTheme();
+    expect(themeManager.getCurrentTheme()).toBe('light');
+    themeManager.cycleTheme();
     expect(themeManager.getCurrentTheme()).toBe('sepia');
-    expect(mockClassList.has('theme-sepia')).toBe(true);
-    expect(mockClassList.has('theme-emerald')).toBe(false);
+    themeManager.cycleTheme();
+    expect(themeManager.getCurrentTheme()).toBe('dark');
   });
 
-  it('cycles sequentially through all 6 themes in order', () => {
-    themeManager.applyTheme('academic', false);
-
-    const expectedSequence: ThemeId[] = [
-      'playful',
-      'cyberpunk',
-      'emerald',
-      'minimalist',
-      'sepia',
-      'academic',
-    ];
-
-    for (const expectedTheme of expectedSequence) {
-      themeManager.cycleTheme();
-      expect(themeManager.getCurrentTheme()).toBe(expectedTheme);
-      expect(mockClassList.has(`theme-${expectedTheme}`)).toBe(true);
-    }
-  });
-
-  it('getThemeConfig returns configuration metadata and Sameko animated backgrounds', () => {
-    for (const t of THEMES_LIST) {
-      const cfg = getThemeConfig(t.id);
-      expect(cfg.id).toBe(t.id);
-      expect(cfg.name).toBeTruthy();
-      expect(cfg.icon).toBeTruthy();
-      expect(cfg.metaThemeColor).toBeTruthy();
-      expect(['video', 'image']).toContain(cfg.mediaType);
-      expect(cfg.mediaUrl).toBeTruthy();
-    }
-
-    // Explicitly verify Sameko gaming background assets
-    expect(getThemeConfig('playful').mediaUrl).toContain('pink.webm');
-    expect(getThemeConfig('cyberpunk').mediaUrl).toContain('darkblue.webm');
-    expect(getThemeConfig('emerald').mediaUrl).toContain('nord.webm');
-    expect(getThemeConfig('minimalist').mediaUrl).toContain('dracula.webm');
-    expect(getThemeConfig('sepia').mediaUrl).toContain('monokai.webm');
-    expect(getThemeConfig('academic').mediaUrl).toContain('darkblue.webm');
-    expect(getThemeConfig('academic').mediaType).toBe('video');
-  });
-
-  it('manages live wallpaper state and default opacity', () => {
-    expect(themeManager.isLiveBackgroundActive()).toBe(true);
-    expect(themeManager.getBackgroundOpacity()).toBe(0.45);
+  it('clamps EOS font scale between 85% and 135%', () => {
+    themeManager.applyFontScale(100, false);
+    expect(themeManager.adjustFontScale(1)).toBe(110);
+    expect(themeManager.adjustFontScale(10)).toBe(135);
+    expect(themeManager.adjustFontScale(-20)).toBe(85);
   });
 });
