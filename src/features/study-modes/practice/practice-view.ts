@@ -24,6 +24,11 @@ export class PracticeView {
   private checkedQuestions = new Set<number>();
   private unbindTouchSwipe: (() => void) | null = null;
 
+  public destroy(): void {
+    this.unbindTouchSwipe?.();
+    this.unbindTouchSwipe = null;
+  }
+
   public init(exam: Exam, containerId: string = 'practice-container'): void {
     this.exam = exam;
     this.container = document.getElementById(containerId);
@@ -215,6 +220,10 @@ export class PracticeView {
 
   public render(): void {
     if (!this.container || !this.exam) return;
+    if (!this.exam.questions.length) {
+      this.container.innerHTML = sanitizeHtml('<div class="empty-filter-state">Đề thi chưa có câu hỏi nào.</div>');
+      return;
+    }
 
     const topbar = `
       <div class="eos-topbar practice-topbar" role="region" aria-label="Thanh điều khiển luyện tập">
@@ -268,8 +277,14 @@ export class PracticeView {
     this.container.querySelectorAll<HTMLButtonElement>('.btn-copy-code').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const code = decodeURIComponent(btn.getAttribute('data-code') || '');
-        void navigator.clipboard?.writeText(code);
+        const raw = btn.getAttribute('data-code') || '';
+        let code = raw;
+        try {
+          code = decodeURIComponent(raw);
+        } catch {
+          // Keep raw fallback
+        }
+        void navigator.clipboard?.writeText(code).catch(() => {});
         const label = btn.querySelector('.copy-label');
         if (label) {
           label.textContent = 'Đã chép';
@@ -301,6 +316,15 @@ export class PracticeView {
         }
 
         this.handleOptionSelect(qIdx, optIdx);
+      });
+      el.addEventListener('keydown', (ev) => {
+        const key = (ev as KeyboardEvent).key;
+        if (key === 'Enter' || key === ' ') {
+          ev.preventDefault();
+          const qIdx = parseInt(el.getAttribute('data-q') || '0', 10);
+          const optIdx = parseInt(el.getAttribute('data-opt') || '0', 10);
+          this.handleOptionSelect(qIdx, optIdx);
+        }
       });
     });
 

@@ -3,9 +3,9 @@
 > **Công cụ web local-first siêu gọn, nhanh, chính xác cho sinh viên ĐH FPT** — tải lên file đề trắc nghiệm có sẵn đáp án (`.docx`, `.pdf`, `.txt`, `.csv`, `.tsv`, Quizlet) để tự động chuẩn hóa thành bài luyện tập cày source và thi thử chuẩn phong cách **FE / EOS Client**.
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Vercel-0ea5e9?style=flat-square&logo=vercel)](https://omni-quiz-fawn.vercel.app)
-[![Version](https://img.shields.io/badge/Release-v3.1.1-0ea5e9?style=flat-square)](package.json)
+[![Version](https://img.shields.io/badge/Release-v3.1.2-0ea5e9?style=flat-square)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178c6?style=flat-square&logo=typescript&logoColor=white)](tsconfig.json)
-[![Vitest](https://img.shields.io/badge/Vitest-71%2F71%20Passing-22c55e?style=flat-square&logo=vitest&logoColor=white)](tests/unit/fe-v31-upgrades.test.ts)
+[![Vitest](https://img.shields.io/badge/Vitest-81%2F81%20Passing-22c55e?style=flat-square&logo=vitest&logoColor=white)](tests/unit/fe-v31-upgrades.test.ts)
 [![PWA](https://img.shields.io/badge/PWA-Offline%20Ready-6366f1?style=flat-square)](vite.config.mts)
 [![Dexie](https://img.shields.io/badge/Storage-Dexie%20IndexedDB-f59e0b?style=flat-square)](src/shared/db/dexie-db.ts)
 [![License: MIT](https://img.shields.io/badge/License-MIT-94a3b8?style=flat-square)](LICENSE)

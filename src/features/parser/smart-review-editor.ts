@@ -124,7 +124,7 @@ export class SmartReviewEditor {
 
     const total = allQuestions.length;
     const missingCount = missingAnsQuestions.length;
-    const courseOptions = FPT_COURSE_CODES.map((c) => `<option value="${c}"></option>`).join('');
+    const courseOptions = FPT_COURSE_CODES.map((c) => `<option value="${escapeHtml(c)}"></option>`).join('');
 
     const html = `
       <div class="modal-content smart-review-card">
@@ -429,6 +429,10 @@ export class SmartReviewEditor {
     this.modalEl.querySelector('#btn-confirm-smart-review')?.addEventListener('click', () => {
       this.updateValidationWarnings();
       if (this.currentExam) {
+        if (this.currentExam.questions.length === 0) {
+          themeManager.showToast('Bộ đề phải có ít nhất 1 câu hỏi để lưu.');
+          return;
+        }
         const missingAnsCount = this.currentExam.questions.filter((q) =>
           q.type === 'short_answer' ? !q.shortAnswerKey?.trim() : !q.correctAnswer || q.correctAnswer.length === 0
         ).length;
@@ -531,6 +535,7 @@ export class SmartReviewEditor {
         if (!isNaN(qIdx) && this.currentExam) {
           const q = this.currentExam.questions.find((item) => item.index === qIdx);
           if (q) {
+            if (!Array.isArray(q.correctAnswer)) q.correctAnswer = [];
             q.type = newType;
             if (newType === 'single' && q.correctAnswer.length > 1) {
               q.correctAnswer = [q.correctAnswer[0]!];
@@ -654,6 +659,7 @@ export class SmartReviewEditor {
     if (!this.currentExam) return;
     const q = this.currentExam.questions.find((item) => item.index === questionIndex);
     if (!q) return;
+    if (!Array.isArray(q.correctAnswer)) q.correctAnswer = [];
 
     if (q.type === 'multiple') {
       const idx = q.correctAnswer.indexOf(optionIndex);
@@ -700,6 +706,10 @@ export class SmartReviewEditor {
 
   public deleteQuestion(questionIndex: number): void {
     if (!this.currentExam) return;
+    if (this.currentExam.questions.length <= 1) {
+      themeManager.showToast('Bộ đề cần giữ lại tối thiểu 1 câu hỏi.');
+      return;
+    }
     const idx = this.currentExam.questions.findIndex((q) => q.index === questionIndex);
     if (idx !== -1) {
       this.currentExam.questions.splice(idx, 1);

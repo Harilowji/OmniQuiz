@@ -37,7 +37,9 @@ export class OmniQuizApp {
   private lastSubmittedAttempt: ExamAttempt | null = null;
   private isReviewMode: boolean = false;
   private isSubmittingExam: boolean = false;
+  private globalListenersBound: boolean = false;
   private questionStudioMod: typeof import('../features/editor/question-studio').questionStudio | null = null;
+  private smartReviewMod: typeof import('../features/parser/smart-review-editor').smartReviewEditor | null = null;
 
   public async bootstrap(): Promise<void> {
     errorTracker.init();
@@ -52,12 +54,16 @@ export class OmniQuizApp {
   }
 
   private async seedInitialDatabases(): Promise<void> {
-    const existing = await localDB.getAllExams();
-    if (existing.length === 0) {
-      const samples = await getPreloadedSampleExams();
-      for (const exam of samples) {
-        await localDB.saveExam(exam);
+    try {
+      const existing = await localDB.getAllExams();
+      if (existing.length === 0) {
+        const samples = await getPreloadedSampleExams();
+        for (const exam of samples) {
+          await localDB.saveExam(exam);
+        }
       }
+    } catch (err) {
+      console.warn('[Seed Initial DB Warning]', err);
     }
   }
 
@@ -163,6 +169,7 @@ export class OmniQuizApp {
       }
 
       const { smartReviewEditor } = await import('../features/parser/smart-review-editor');
+      this.smartReviewMod = smartReviewEditor;
       smartReviewEditor.open(report, async (verifiedExam) => {
         await localDB.saveExam(verifiedExam);
         await lobbyView.renderLibrary();
@@ -183,6 +190,7 @@ export class OmniQuizApp {
       const { documentParserService } = await import('../features/parser/document-parser');
       const report = documentParserService.parseRawTextWithReport(rawText, title, courseCode);
       const { smartReviewEditor } = await import('../features/parser/smart-review-editor');
+      this.smartReviewMod = smartReviewEditor;
       smartReviewEditor.open(report, async (verifiedExam) => {
         await localDB.saveExam(verifiedExam);
         await lobbyView.renderLibrary();
@@ -260,6 +268,8 @@ export class OmniQuizApp {
   public setIdleState(): void {
     examStateMachine.reset();
     questionNavigator.destroy();
+    examView.destroy();
+    practiceView.destroy();
     this.isSubmittingExam = false;
     this.currentExam = null;
     this.pendingExam = null;
@@ -375,8 +385,7 @@ export class OmniQuizApp {
 
     const fab = document.getElementById('btn-mobile-palette-toggle');
     if (fab) {
-      fab.style.display =
-        this.currentMode !== 'flashcard' && window.innerWidth <= 960 ? 'inline-flex' : 'none';
+      fab.style.display = this.currentMode !== 'flashcard' ? 'inline-flex' : 'none';
     }
 
     const activeControls = document.getElementById('exam-active-controls');
@@ -640,7 +649,7 @@ export class OmniQuizApp {
     if (practiceContainer) practiceContainer.style.display = 'none';
     if (flashcardSection) flashcardSection.style.display = 'none';
 
-    examView.renderReviewMode(attempt, 'exam-container', 'all');
+    examView.renderReviewMode(attempt, 'exam-container', 'all', exam);
     this.renderQuestionPalette();
     this.syncQuestionPaletteAndCounters();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -662,10 +671,18 @@ export class OmniQuizApp {
     modal.style.display = 'flex';
     body.innerHTML = '<p class="history-loading">Đang tải lịch sử bài làm...</p>';
 
-    const [attempts, wrongList] = await Promise.all([
-      analyticsService.getAttemptHistory(),
-      analyticsService.getWrongQuestions(),
-    ]);
+    let attempts: ExamAttempt[] = [];
+    let wrongList: Awaited<ReturnType<typeof analyticsService.getWrongQuestions>> = [];
+    try {
+      [attempts, wrongList] = await Promise.all([
+        analyticsService.getAttemptHistory(),
+        analyticsService.getWrongQuestions(),
+      ]);
+    } catch (err) {
+      console.warn('[History Modal Load Warning]', err);
+      body.innerHTML = '<p class="history-empty">Không thể tải lịch sử bài làm từ bộ nhớ trình duyệt.</p>';
+      return;
+    }
 
     const wrongHtml =
       wrongList.length > 0
@@ -701,7 +718,7 @@ export class OmniQuizApp {
                 ${attempts
                   .slice(0, 30)
                   .map((att) => {
-                    const score10 =
+                    const rawScore10 =
                       typeof att.score10 === 'number'
                         ? att.score10
                         : typeof att.score === 'number'
@@ -709,6 +726,7 @@ export class OmniQuizApp {
                             ? att.score
                             : Math.round((att.score / (att.totalScore || 100)) * 1000) / 100
                           : 0;
+                    const score10 = Number.isFinite(rawScore10) ? rawScore10 : 0;
                     const passed = score10 >= FE_PASS_THRESHOLD;
                     const dt = new Date(att.submittedAt || att.startedAt).toLocaleString('vi-VN', {
                       day: '2-digit',
@@ -745,6 +763,9 @@ export class OmniQuizApp {
   }
 
   private bindGlobalEventListeners(): void {
+    if (this.globalListenersBound) return;
+    this.globalListenersBound = true;
+
     // 1. Exam Setup Modal Controls
     document.querySelectorAll('.setup-mode-card').forEach((card) => {
       card.addEventListener('click', () => {
@@ -955,30 +976,50 @@ export class OmniQuizApp {
     });
 
     document.getElementById('btn-backup-export')?.addEventListener('click', async () => {
-      const json = await localDB.exportBackup();
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `OmniQuiz_FE_Backup_${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      themeManager.showToast('⬇ Đã xuất toàn bộ dữ liệu thư viện (JSON)');
+      try {
+        const json = await localDB.exportBackup();
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        try {
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `OmniQuiz_FE_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+        themeManager.showToast('⬇ Đã xuất toàn bộ dữ liệu thư viện (JSON)');
+      } catch (err) {
+        console.warn('[Backup Export Warning]', err);
+        themeManager.showToast('Không thể xuất file sao lưu lúc này.');
+      }
     });
 
     const backupInput = document.getElementById('backup-import-input') as HTMLInputElement | null;
     backupInput?.addEventListener('change', async () => {
       const file = backupInput.files?.[0];
       if (!file) return;
-      const text = await file.text();
-      const res = await localDB.importBackup(text);
-      if (res.success) {
-        themeManager.showToast(`✓ Đã khôi phục ${res.count} mục dữ liệu!`);
-        await lobbyView.renderLibrary();
-      } else {
-        themeManager.showToast('File JSON backup không hợp lệ.');
+      try {
+        if (file.size === 0) {
+          themeManager.showToast('File JSON backup rỗng (0 byte).');
+          return;
+        }
+        const text = await file.text();
+        const res = await localDB.importBackup(text);
+        if (res.success) {
+          themeManager.showToast(`✓ Đã khôi phục ${res.count} mục dữ liệu!`);
+          await lobbyView.renderLibrary();
+        } else {
+          themeManager.showToast('File JSON backup không hợp lệ hoặc không có dữ liệu hợp lệ.');
+        }
+      } catch (err) {
+        console.warn('[Backup Import Warning]', err);
+        themeManager.showToast('Không thể đọc file JSON backup.');
+      } finally {
+        backupInput.value = '';
       }
-      backupInput.value = '';
     });
 
     // 7. Results Modal close & Shortcuts Modal
@@ -1023,10 +1064,11 @@ export class OmniQuizApp {
         closeSetup();
         this.closeMobilePaletteDrawer();
         toggleShortcuts(false);
-        ['submit-confirm-modal', 'history-modal', 'paste-quiz-modal'].forEach((id) => {
+        ['submit-confirm-modal', 'history-modal', 'paste-quiz-modal', 'quick-key-modal'].forEach((id) => {
           const el = document.getElementById(id);
           if (el) el.style.display = 'none';
         });
+        this.smartReviewMod?.close();
         this.questionStudioMod?.close();
       }
     });

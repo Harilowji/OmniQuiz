@@ -1482,24 +1482,6 @@ kbd {
   transform: translateX(-50%) translateY(0);
 }
 
-/* LIGHTBOX */
-.image-lightbox-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 11000;
-  background: rgba(0, 0, 0, 0.86);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-
-.image-lightbox-content {
-  max-width: 92vw;
-  max-height: 88vh;
-  border-radius: var(--r-md);
-}
-
 .drawer-backdrop {
   position: fixed;
   inset: 0;

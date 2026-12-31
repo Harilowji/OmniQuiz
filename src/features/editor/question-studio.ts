@@ -515,6 +515,7 @@ export class QuestionStudio {
       `;
 
       row.querySelector('.matrix-opt-pill')?.addEventListener('click', () => {
+        if (!Array.isArray(q.correctAnswer)) q.correctAnswer = [];
         if (q.type === 'multiple') {
           const exIdx = q.correctAnswer.indexOf(optIdx);
           if (exIdx > -1) q.correctAnswer.splice(exIdx, 1);
@@ -566,7 +567,7 @@ export class QuestionStudio {
         return `
           <div class="studio-preview-opt ${isCorr ? 'is-correct' : ''}">
             <strong>${letter}.</strong>
-            <span>${KaTeXRenderer.renderTextWithMath(opt)}</span>
+            <span>${KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(opt))}</span>
             ${isCorr ? '<span>✓</span>' : ''}
           </div>
         `;
@@ -574,7 +575,7 @@ export class QuestionStudio {
       .join('');
 
     const expHtml = q.explanation
-      ? `<div class="studio-preview-exp"><strong>Giải thích:</strong> ${KaTeXRenderer.renderTextWithMath(q.explanation)}</div>`
+      ? `<div class="studio-preview-exp"><strong>Giải thích:</strong> ${KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(q.explanation))}</div>`
       : '';
 
     previewBox.innerHTML = sanitizeHtml(
@@ -595,9 +596,13 @@ export class QuestionStudio {
     if (qExpInput) q.explanation = qExpInput.value;
   }
 
-  public applyAndStartExam(): void {
+  public async applyAndStartExam(): Promise<void> {
     this.saveCurrentQuestionFromForm();
     if (!this.currentExam) return;
+    if (this.currentQuestions.length === 0) {
+      themeManager.showToast('Đề thi cần có ít nhất 1 câu hỏi.');
+      return;
+    }
 
     const titleInp = document.getElementById('studio-exam-title-input') as HTMLInputElement | null;
     const codeInp = document.getElementById('studio-course-code-input') as HTMLInputElement | null;
@@ -616,8 +621,13 @@ export class QuestionStudio {
     this.currentExam.totalQuestions = this.currentExam.questions.length;
     this.currentExam.updatedAt = new Date().toISOString();
 
-    void localDB.saveExam(this.currentExam);
-    themeManager.showToast('💾 Đã lưu bộ đề vào thư viện máy!');
+    try {
+      await localDB.saveExam(this.currentExam);
+      themeManager.showToast('💾 Đã lưu bộ đề vào thư viện máy!');
+    } catch (err) {
+      console.warn('[Studio Save Exam Warning]', err);
+      themeManager.showToast('Không thể lưu bộ đề vào IndexedDB lúc này.');
+    }
     this.close();
     this.onApplyCallback?.(this.currentExam);
   }
@@ -627,7 +637,7 @@ export class QuestionStudio {
     document.getElementById('tab-btn-detail')?.addEventListener('click', () => this.switchView('detail'));
     document.getElementById('tab-btn-source')?.addEventListener('click', () => this.switchView('source'));
     document.getElementById('btn-close-studio')?.addEventListener('click', () => this.close());
-    document.getElementById('btn-studio-apply')?.addEventListener('click', () => this.applyAndStartExam());
+    document.getElementById('btn-studio-apply')?.addEventListener('click', () => void this.applyAndStartExam());
 
     const openQuick = () => this.openQuickKeyModal();
     document.getElementById('btn-studio-quick-key')?.addEventListener('click', openQuick);
@@ -659,7 +669,7 @@ export class QuestionStudio {
     document.getElementById('btn-copy-source-text')?.addEventListener('click', () => {
       const area = document.getElementById('studio-source-textarea') as HTMLTextAreaElement | null;
       if (area?.value) {
-        void navigator.clipboard?.writeText(area.value);
+        void navigator.clipboard?.writeText(area.value).catch(() => {});
         themeManager.showToast('✓ Đã sao chép nội dung đề!');
       }
     });
@@ -738,11 +748,16 @@ export class QuestionStudio {
       this.currentExam.totalQuestions = this.currentQuestions.length;
       const blob = new Blob([JSON.stringify(this.currentExam, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
-      const dl = document.createElement('a');
-      dl.href = url;
-      dl.download = `${(this.currentExam.title || 'exam').replace(/\s+/g, '_')}.json`;
-      dl.click();
-      URL.revokeObjectURL(url);
+      try {
+        const dl = document.createElement('a');
+        dl.href = url;
+        dl.download = `${(this.currentExam.title || 'exam').replace(/\s+/g, '_')}.json`;
+        document.body.appendChild(dl);
+        dl.click();
+        document.body.removeChild(dl);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
     });
 
     document.getElementById('btn-studio-export-txt')?.addEventListener('click', () => {
@@ -750,11 +765,16 @@ export class QuestionStudio {
       const txt = this.questionsToTxt(this.currentQuestions);
       const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
-      const dl = document.createElement('a');
-      dl.href = url;
-      dl.download = `${(this.currentExam?.title || 'exam').replace(/\s+/g, '_')}.txt`;
-      dl.click();
-      URL.revokeObjectURL(url);
+      try {
+        const dl = document.createElement('a');
+        dl.href = url;
+        dl.download = `${(this.currentExam?.title || 'exam').replace(/\s+/g, '_')}.txt`;
+        document.body.appendChild(dl);
+        dl.click();
+        document.body.removeChild(dl);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
     });
   }
 

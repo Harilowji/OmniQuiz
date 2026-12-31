@@ -114,7 +114,7 @@ export function mergeParsedExamReports(reports: ParseExamReportResult[]): ParseE
   const mergedRawText = reports
     .map(
       (r, idx) =>
-        `===== FILE ${idx + 1}: ${r.exam.title} (${r.exam.questions.length} câu) =====\n${r.rawExtractedText || ''}`
+        `===== FILE ${idx + 1}: ${r.exam.title} (${r.exam.questions.length} câu) =====\n${(r.rawExtractedText || '').replace(/\uFEFF/g, '').replace(/\r\n/g, '\n')}`
     )
     .join('\n\n');
 
@@ -196,13 +196,25 @@ export class DocumentParserService {
     subjectHint?: string,
     onProgress?: (percent: number, status: string) => void
   ): Promise<ParseExamReportResult> {
+    if (!file || file.size === 0) {
+      throw new Error(`Tệp "${file?.name || 'không tên'}" rỗng (0 byte).`);
+    }
+
     const ext = (file.name.split('.').pop()?.toLowerCase() || 'txt') as ExamSourceType;
     onProgress?.(15, `Đang đọc tệp ${file.name}...`);
 
     // Direct JSON exam backup import
     if (ext === 'json') {
-      const jsonText = await file.text();
-      const parsed = JSON.parse(jsonText) as Partial<Exam> & { exams?: Exam[] };
+      const jsonText = (await file.text()).replace(/^\uFEFF/, '');
+      let parsed: Partial<Exam> & { exams?: Exam[] };
+      try {
+        parsed = JSON.parse(jsonText) as Partial<Exam> & { exams?: Exam[] };
+      } catch {
+        throw new Error(`Tệp JSON "${file.name}" bị hỏng hoặc sai cú pháp.`);
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('File JSON không chứa danh sách câu hỏi hợp lệ.');
+      }
       const target: Partial<Exam> | undefined = Array.isArray(parsed.questions)
         ? parsed
         : Array.isArray(parsed.exams) && parsed.exams[0]
@@ -213,21 +225,40 @@ export class DocumentParserService {
         throw new Error('File JSON không chứa danh sách câu hỏi hợp lệ.');
       }
 
+      const validQuestions = target.questions
+        .filter((q): q is Exam['questions'][number] => Boolean(q && typeof q === 'object' && typeof q.text === 'string'))
+        .map((q, idx) => ({
+          ...q,
+          id: typeof q.id === 'string' && q.id.trim() ? q.id : `q_json_${idx + 1}_${Date.now()}`,
+          index: idx + 1,
+          options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? '')) : [],
+          correctAnswer: Array.isArray(q.correctAnswer)
+            ? q.correctAnswer.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0)
+            : [],
+        }));
+
+      if (validQuestions.length === 0) {
+        throw new Error('File JSON không chứa câu hỏi hợp lệ nào.');
+      }
+
       const now = new Date().toISOString();
       const courseCode =
         target.courseCode || detectFptCourseCode(target.title || file.name) || target.subject || 'FE';
       const exam: Exam = {
         id: target.id || `exam_json_${Date.now()}`,
         title: target.title || file.name.replace(/\.json$/i, ''),
-        description: target.description || `Nhập từ file JSON (${target.questions.length} câu)`,
+        description: target.description || `Nhập từ file JSON (${validQuestions.length} câu)`,
         subject: courseCode,
         courseCode,
         sourceType: 'json',
-        durationMinutes: target.durationMinutes || 60,
-        totalQuestions: target.questions.length,
+        durationMinutes:
+          typeof target.durationMinutes === 'number' && Number.isFinite(target.durationMinutes) && target.durationMinutes >= 0
+            ? target.durationMinutes
+            : 60,
+        totalQuestions: validQuestions.length,
         createdAt: target.createdAt || now,
         updatedAt: now,
-        questions: target.questions.map((q, idx) => ({ ...q, index: idx + 1 })),
+        questions: validQuestions,
       };
 
       const warnings: ParserWarning[] = [];

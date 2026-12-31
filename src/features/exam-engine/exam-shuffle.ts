@@ -29,8 +29,9 @@ export function shuffleQuestionOptions(q: Question, rng: () => number = Math.ran
   const shuffled = fisherYatesShuffle(indexed, rng);
 
   const options = shuffled.map((item) => item.opt);
+  const correctSet = Array.isArray(q.correctAnswer) ? q.correctAnswer : [];
   const correctAnswer = shuffled
-    .map((item, newIdx) => (q.correctAnswer.includes(item.originalIdx) ? newIdx : -1))
+    .map((item, newIdx) => (correctSet.includes(item.originalIdx) ? newIdx : -1))
     .filter((idx) => idx !== -1)
     .sort((a, b) => a - b);
 
@@ -82,7 +83,14 @@ export function sliceOrSampleExam(
   config: ExamSliceConfig,
   rng: () => number = Math.random
 ): Exam {
-  const total = exam.questions.length;
+  const total = Array.isArray(exam.questions) ? exam.questions.length : 0;
+  if (total === 0) {
+    return {
+      ...structuredClone(exam),
+      totalQuestions: 0,
+      questions: [],
+    };
+  }
   let selected: Question[] = exam.questions.map((q) => structuredClone(q));
   let titleSuffix = '';
 

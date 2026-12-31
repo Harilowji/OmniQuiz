@@ -665,6 +665,10 @@
 }
 
 @media (max-width: 960px) {
+  #exam-container,
+  #practice-container {
+    padding-bottom: 84px;
+  }
   .palette-sidebar:not(.mobile-drawer) {
     display: none !important;
   }
@@ -686,6 +690,10 @@
 }
 
 @media (max-width: 768px) {
+  #exam-container,
+  #practice-container {
+    padding-bottom: 84px;
+  }
   .eos-topbar {
     padding: 5px 10px;
     margin-bottom: 8px;

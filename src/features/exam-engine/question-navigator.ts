@@ -178,6 +178,9 @@ export class QuestionNavigator {
       'paste-quiz-modal',
       'question-studio-modal',
       'shortcuts-modal',
+      'history-modal',
+      'quick-key-modal',
+      'loading-modal',
     ];
     for (const id of blockingModals) {
       const el = document.getElementById(id);
@@ -246,7 +249,8 @@ export class QuestionNavigator {
     // Let's check: 'F' as Flag when current question has < 6 options, OR use 'F' for Flag on <=5 options and '6' / 'F' — wait, if Phase 6 Test 3 tests flagging with 'F' on Q1 (which might have 4 options), 'F' will ALWAYS flag when options.length < 6! And what if the user presses 'G' or clicks Flag on a 6-option question? Better yet: let's check current question option count from examStateMachine!
     const currentExam = examStateMachine.getExam();
     const currentQ = currentExam?.questions[this.currentIndex];
-    const optCount = currentQ?.options?.length ?? 4;
+    if (!currentExam || !currentQ) return;
+    const optCount = currentQ.options?.length ?? 0;
 
     if (key === 'F') {
       if (optCount >= 6 && !e.shiftKey) {

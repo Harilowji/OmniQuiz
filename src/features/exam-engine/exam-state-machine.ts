@@ -95,6 +95,10 @@ export class ExamStateMachine {
   ): Promise<void> {
     this.stopIntervals();
 
+    if (!Array.isArray(exam.questions) || exam.questions.length === 0) {
+      throw new Error('Đề thi chưa có câu hỏi hợp lệ để bắt đầu phiên làm bài.');
+    }
+
     if (!Number.isFinite(exam.durationMinutes) || exam.durationMinutes < 0) {
       throw new Error(
         `Invalid exam durationMinutes: ${String(exam.durationMinutes)}. Expected a finite number >= 0 (0 for unlimited).`
@@ -167,7 +171,8 @@ export class ExamStateMachine {
     if (optionIndex < 0 || optionIndex >= question.options.length) return;
 
     const currentAnswers = this.currentAttempt.answers[questionIndex] || [];
-    const isMulti = question.type === 'multiple' || (question.expectedAnswerCount ?? 1) > 1 || question.correctAnswer.length > 1;
+    const correctLen = Array.isArray(question.correctAnswer) ? question.correctAnswer.length : 0;
+    const isMulti = question.type === 'multiple' || (question.expectedAnswerCount ?? 1) > 1 || correctLen > 1;
 
     let newAnswers: number[];
     if (isMulti) {

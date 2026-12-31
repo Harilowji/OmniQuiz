@@ -17,7 +17,11 @@ export class SM2Algorithm {
    * Process review rating and calculate next schedule
    */
   static calculate(card: FlashcardItem, rating: SM2Rating, now: number = Date.now()): SM2Result {
-    let { repetitions, interval, easeFactor } = card;
+    let repetitions =
+      Number.isFinite(card.repetitions) && card.repetitions >= 0 ? Math.floor(card.repetitions) : 0;
+    let interval = Number.isFinite(card.interval) && card.interval > 0 ? card.interval : 1;
+    let easeFactor =
+      Number.isFinite(card.easeFactor) && card.easeFactor >= 1.3 ? card.easeFactor : 2.5;
 
     // 1. Calculate new Ease Factor (EF)
     // Formula: EF' = EF + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))

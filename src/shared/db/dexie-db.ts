@@ -81,6 +81,14 @@ export class OmniQuizDatabase extends Dexie {
     await this.exams.delete(id);
     await this.attempts.where('examId').equals(id).delete();
     await this.questionMastery.where('examId').equals(id).delete();
+    try {
+      const active = await this.activeSession.get('current_active_session');
+      if (active && (active.exam?.id === id || active.exam?.sourceExamId === id)) {
+        await this.clearActiveSession();
+      }
+    } catch {
+      // ignore activeSession cleanup error if table unavailable
+    }
   }
 
   async getQuestionMasteryByExam(examId: string): Promise<QuestionMasteryRecord[]> {
@@ -192,7 +200,7 @@ export class OmniQuizDatabase extends Dexie {
 
     return JSON.stringify(
       {
-        version: 4,
+        version: 5,
         app: 'OmniQuiz FE',
         exportedAt: new Date().toISOString(),
         exams,
@@ -207,20 +215,22 @@ export class OmniQuizDatabase extends Dexie {
 
   async importBackup(jsonString: string): Promise<{ success: boolean; count: number }> {
     try {
-      const data = JSON.parse(jsonString);
-      if (!data || typeof data !== 'object') {
+      const data = JSON.parse(jsonString.replace(/^\uFEFF/, ''));
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
         throw new Error('Dữ liệu sao lưu không đúng định dạng JSON.');
       }
 
-      let count = 0;
-
       // Support importing a single Exam JSON export directly
-      if (Array.isArray(data.questions) && typeof data.title === 'string') {
+      if (Array.isArray(data.questions) && typeof data.title === 'string' && data.title.trim().length > 0) {
         const singleExam = data as Exam;
         const now = new Date().toISOString();
         await this.exams.put({
           ...singleExam,
-          id: singleExam.id || `exam_import_${Date.now()}`,
+          id:
+            typeof singleExam.id === 'string' && singleExam.id.trim().length > 0
+              ? singleExam.id
+              : `exam_import_${Date.now()}`,
+          title: singleExam.title.trim(),
           totalQuestions: singleExam.questions.length,
           createdAt: singleExam.createdAt || now,
           updatedAt: now,
@@ -228,21 +238,56 @@ export class OmniQuizDatabase extends Dexie {
         return { success: true, count: 1 };
       }
 
-      if (Array.isArray(data.exams)) {
-        await this.exams.bulkPut(data.exams);
-        count += data.exams.length;
+      const isValidExam = (item: unknown): item is Exam => {
+        if (!item || typeof item !== 'object') return false;
+        const rec = item as Record<string, unknown>;
+        return (
+          typeof rec.id === 'string' &&
+          rec.id.trim().length > 0 &&
+          typeof rec.title === 'string' &&
+          rec.title.trim().length > 0 &&
+          Array.isArray(rec.questions)
+        );
+      };
+
+      const isValidIdRecord = <T extends { id: string }>(item: unknown): item is T => {
+        if (!item || typeof item !== 'object') return false;
+        const rec = item as Record<string, unknown>;
+        return typeof rec.id === 'string' && rec.id.trim().length > 0;
+      };
+
+      const validExams = Array.isArray(data.exams) ? data.exams.filter(isValidExam) : [];
+      const validAttempts = Array.isArray(data.attempts)
+        ? data.attempts.filter(isValidIdRecord<ExamAttempt>)
+        : [];
+      const validFlashcards = Array.isArray(data.flashcards)
+        ? data.flashcards.filter(isValidIdRecord<FlashcardItem>)
+        : [];
+      const validMastery = Array.isArray(data.questionMastery)
+        ? data.questionMastery.filter(isValidIdRecord<QuestionMasteryRecord>)
+        : [];
+
+      const count =
+        validExams.length + validAttempts.length + validFlashcards.length + validMastery.length;
+
+      if (count === 0) {
+        return { success: false, count: 0 };
       }
-      if (Array.isArray(data.attempts)) {
-        await this.attempts.bulkPut(data.attempts);
-        count += data.attempts.length;
+
+      if (Array.isArray(data.exams) && (validExams.length > 0 || data.exams.length === 0)) {
+        await this.exams.bulkPut(validExams);
       }
-      if (Array.isArray(data.flashcards)) {
-        await this.flashcards.bulkPut(data.flashcards);
-        count += data.flashcards.length;
+      if (Array.isArray(data.attempts) && (validAttempts.length > 0 || data.attempts.length === 0)) {
+        await this.attempts.bulkPut(validAttempts);
       }
-      if (Array.isArray(data.questionMastery)) {
-        await this.questionMastery.bulkPut(data.questionMastery);
-        count += data.questionMastery.length;
+      if (Array.isArray(data.flashcards) && (validFlashcards.length > 0 || data.flashcards.length === 0)) {
+        await this.flashcards.bulkPut(validFlashcards);
+      }
+      if (
+        Array.isArray(data.questionMastery) &&
+        (validMastery.length > 0 || data.questionMastery.length === 0)
+      ) {
+        await this.questionMastery.bulkPut(validMastery);
       }
 
       return { success: true, count };

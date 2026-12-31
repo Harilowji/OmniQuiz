@@ -96,11 +96,20 @@ export class ExamView {
     this.onQuestionChangeCb?.(idx);
   }
 
+  public destroy(): void {
+    this.unbindTouchSwipe?.();
+    this.unbindTouchSwipe = null;
+  }
+
   public renderReviewMode(
     attempt: ExamAttempt,
     containerId: string = 'exam-container',
-    filter: ReviewFilterTab = 'all'
+    filter: ReviewFilterTab = 'all',
+    exam?: Exam
   ): void {
+    if (exam) {
+      this.exam = exam;
+    }
     if (!this.exam) return;
     this.container = document.getElementById(containerId);
     this.isReviewMode = true;
@@ -257,6 +266,10 @@ export class ExamView {
 
   public render(): void {
     if (!this.container || !this.exam) return;
+    if (!this.exam.questions.length) {
+      this.container.innerHTML = sanitizeHtml('<div class="empty-filter-state">Đề thi chưa có câu hỏi nào.</div>');
+      return;
+    }
 
     const attempt = examStateMachine.getAttempt();
     const topbarHtml = this.renderEosTopbar();
@@ -468,8 +481,13 @@ export class ExamView {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const raw = btn.getAttribute('data-code') || '';
-        const code = decodeURIComponent(raw);
-        void navigator.clipboard?.writeText(code);
+        let code = raw;
+        try {
+          code = decodeURIComponent(raw);
+        } catch {
+          // Keep raw fallback if malformed URI component
+        }
+        void navigator.clipboard?.writeText(code).catch(() => {});
         const label = btn.querySelector('.copy-label');
         if (label) {
           label.textContent = 'Đã chép';

@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { CodeRenderer } from '../../src/shared/renderers/code';
 import { KaTeXRenderer } from '../../src/shared/renderers/katex';
 import { sanitizeHtml } from '../../src/shared/security/sanitizer';
-import { examView } from '../../src/features/study-modes/exam/exam-view';
+import { examView, ExamView } from '../../src/features/study-modes/exam/exam-view';
 import { practiceView } from '../../src/features/study-modes/practice/practice-view';
 import {
   deduplicateQuestions,
   findDuplicateQuestionGroups,
   normalizeQuestionTextForDedup,
+  parseTabularDocument,
   tokenizeExamDocument,
 } from '../../workers/document-parser.worker';
 import {
@@ -16,6 +19,10 @@ import {
   mergeParsedExamReports,
 } from '../../src/features/parser/document-parser';
 import { smartReviewEditor } from '../../src/features/parser/smart-review-editor';
+import { LobbyView } from '../../src/features/lobby/lobby-view';
+import { sliceOrSampleExam } from '../../src/features/exam-engine/exam-shuffle';
+import { examStateMachine } from '../../src/features/exam-engine/exam-state-machine';
+import { SM2Algorithm } from '../../src/features/study-modes/flashcard/sm2-algorithm';
 import {
   analyticsService,
   applyQuestionMasteryOutcome,
@@ -25,7 +32,13 @@ import {
   exportExamToTxt,
 } from '../../src/features/analytics/analytics-service';
 import { localDB } from '../../src/shared/db/dexie-db';
-import type { Exam, ExamAttempt, Question, QuestionMasteryRecord } from '../../src/shared/types';
+import type {
+  Exam,
+  ExamAttempt,
+  FlashcardItem,
+  Question,
+  QuestionMasteryRecord,
+} from '../../src/shared/types';
 
 function makeQuestion(partial: Partial<Question> & { id: string; text: string }): Question {
   return {
@@ -627,5 +640,291 @@ D. 8 bytes
     confirmSpy.mockReturnValueOnce(true);
     saveBtn?.click();
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('OmniQuiz FE v3.1.2 — Deep Audit & Hardening Regressions', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('exportBackup emits version: 5 and importBackup rejects garbage JSON, bad arrays, and invalid syntax', async () => {
+    vi.spyOn(localDB.exams, 'toArray').mockResolvedValue([]);
+    vi.spyOn(localDB.attempts, 'toArray').mockResolvedValue([]);
+    vi.spyOn(localDB.flashcards, 'toArray').mockResolvedValue([]);
+    vi.spyOn(localDB.questionMastery, 'toArray').mockResolvedValue([]);
+
+    const exported = JSON.parse(await localDB.exportBackup());
+    expect(exported.version).toBe(5);
+
+    const putExams = vi.spyOn(localDB.exams, 'bulkPut').mockResolvedValue('ok' as never);
+    const putAttempts = vi.spyOn(localDB.attempts, 'bulkPut').mockResolvedValue('ok' as never);
+    const putFlashcards = vi.spyOn(localDB.flashcards, 'bulkPut').mockResolvedValue('ok' as never);
+    const putMastery = vi.spyOn(localDB.questionMastery, 'bulkPut').mockResolvedValue('ok' as never);
+    const consoleErr = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    // 1. package.json-like garbage object
+    const rPkg = await localDB.importBackup(JSON.stringify({ name: 'omniquiz-fe', version: '3.1.2' }));
+    expect(rPkg).toEqual({ success: false, count: 0 });
+
+    // 2. Top-level array
+    const rArr = await localDB.importBackup(JSON.stringify([1, 2, 3]));
+    expect(rArr).toEqual({ success: false, count: 0 });
+
+    // 3. Corrupt JSON syntax
+    const rBadSyntax = await localDB.importBackup('{ broken json');
+    expect(rBadSyntax).toEqual({ success: false, count: 0 });
+
+    // 4. Corrupted element arrays (missing id / title / questions)
+    const rCorruptItems = await localDB.importBackup(
+      JSON.stringify({
+        version: 5,
+        exams: [{ id: '', title: 'Missing ID', questions: [] }, { id: 'e1', title: 'No Qs' }, null],
+        attempts: [{}, { id: '   ' }],
+        flashcards: [{ foo: 'bar' }],
+        questionMastery: [42],
+      })
+    );
+    expect(rCorruptItems).toEqual({ success: false, count: 0 });
+    expect(putExams).not.toHaveBeenCalled();
+    expect(putAttempts).not.toHaveBeenCalled();
+    expect(putFlashcards).not.toHaveBeenCalled();
+    expect(putMastery).not.toHaveBeenCalled();
+
+    // 5. UTF-8 BOM prefixed mixed backup: keeps only valid items
+    const validExam = makeExam('valid_bom_1', [makeQuestion({ id: 'q1', text: 'Valid Q1' })]);
+    const rBomMixed = await localDB.importBackup(
+      '\uFEFF' +
+        JSON.stringify({
+          version: 5,
+          exams: [{ bad: true }, validExam],
+          attempts: [{ bad: 1 }, { id: 'att_valid_1' }],
+        })
+    );
+    expect(rBomMixed).toEqual({ success: true, count: 2 });
+    expect(putExams).toHaveBeenCalledWith([validExam]);
+    expect(putAttempts).toHaveBeenCalledWith([{ id: 'att_valid_1' }]);
+    consoleErr.mockRestore();
+  });
+
+  it('deleteExam cleans up activeSession when the deleted exam matches the active checkpoint', async () => {
+    const delExamSpy = vi.spyOn(localDB.exams, 'delete').mockResolvedValue(undefined);
+    const delWhere = { equals: vi.fn().mockReturnValue({ delete: vi.fn().mockResolvedValue(0) }) };
+    vi.spyOn(localDB.attempts, 'where').mockReturnValue(delWhere as never);
+    vi.spyOn(localDB.questionMastery, 'where').mockReturnValue(delWhere as never);
+
+    const activeExam = makeExam('exam_to_delete', [makeQuestion({ id: 'q1', text: 'Q1' })]);
+    vi.spyOn(localDB.activeSession, 'get').mockResolvedValue({
+      id: 'current_active_session',
+      exam: activeExam,
+      attempt: {
+        id: 'att_1',
+        examId: activeExam.id,
+        examTitle: activeExam.title,
+        mode: 'exam',
+        startedAt: Date.now(),
+        timeRemainingSeconds: 3500,
+        totalDurationSeconds: 3600,
+        answers: {},
+        flaggedQuestions: [],
+        eliminatedOptions: {},
+        isCompleted: false,
+        timeSpentPerQuestion: {},
+      },
+      savedAt: Date.now(),
+    });
+    const clearSpy = vi.spyOn(localDB, 'clearActiveSession').mockResolvedValue(undefined);
+
+    await localDB.deleteExam('exam_to_delete');
+    expect(delExamSpy).toHaveBeenCalledWith('exam_to_delete');
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('deduplicateQuestions keeps distinct questions sharing a stem when code operators or options differ', () => {
+    // 1. Same generic stem, code differs only in operator (+ vs -)
+    const cAdd = makeQuestion({
+      id: 'c_add',
+      text: 'What is the output?',
+      codeSnippet: { language: 'c', code: 'int a = 5; printf("%d", a + 1);' },
+      options: ['4', '5', '6', '7'],
+      correctAnswer: [2],
+    });
+    const cSub = makeQuestion({
+      id: 'c_sub',
+      text: 'What is the output?',
+      codeSnippet: { language: 'c', code: 'int a = 5; printf("%d", a - 1);' },
+      options: ['4', '5', '6', '7'],
+      correctAnswer: [0],
+    });
+
+    // 2. Identical non-generic stem (>45 chars), completely different options
+    const optSet1 = makeQuestion({
+      id: 'sql_1',
+      text: 'Which of the following statements about SQL relational keys is TRUE?',
+      options: ['PRIMARY KEY allows NULL', 'PRIMARY KEY enforces uniqueness', 'FOREIGN KEY cannot be NULL', 'UNIQUE allows duplicates'],
+      correctAnswer: [1],
+    });
+    const optSet2 = makeQuestion({
+      id: 'sql_2',
+      text: 'Which of the following statements about SQL relational keys is TRUE?',
+      options: ['A table can have multiple FOREIGN KEYs', 'Views always store physical rows', 'TRUNCATE fires DELETE triggers', 'GROUP BY runs before WHERE'],
+      correctAnswer: [0],
+    });
+
+    const res = deduplicateQuestions([cAdd, cSub, optSet1, optSet2]);
+    expect(res.removedCount).toBe(0);
+    expect(res.questions).toHaveLength(4);
+  });
+
+  it('parseTabularDocument handles Windows CRLF and UTF-8 BOM headers accurately', () => {
+    const bomCrlfCsv =
+      '\uFEFFQuestion,A,B,C,D,Answer,Explanation\r\n' +
+      '"What is 7 / 2 in C?",3,3.5,4,0,A,"Integer division truncates fractional part."\r\n' +
+      '"Choose 2 SQL clauses",WHERE,HAVING,PRINT,SCANF,"A, B","WHERE and HAVING are SQL clauses."\r\n';
+
+    const parsed = parseTabularDocument(bomCrlfCsv, 'excel_bom.csv', 'csv', 'DBI202');
+    expect(parsed.questions).toHaveLength(2);
+    expect(parsed.questions[0]!.text).toContain('7 / 2');
+    expect(parsed.questions[0]!.correctAnswer).toEqual([0]);
+    expect(parsed.questions[1]!.correctAnswer).toEqual([0, 1]);
+    expect(parsed.questions[1]!.type).toBe('multiple');
+  });
+
+  it('CodeRenderer.parseMarkdownCodeBlocks renders Windows CRLF fenced blocks properly', () => {
+    const crlfMarkdown = 'Output?\r\n```c\r\nint x = 1;\r\nprintf("%d", x);\r\n```';
+    const html = CodeRenderer.parseMarkdownCodeBlocks(crlfMarkdown);
+    expect(html).toContain('class="quiz-code-block-wrap"');
+    expect(html).toContain('data-lang="c"');
+    expect(html).toContain('<span class="tok-type">int</span>');
+  });
+
+  it('documentParserService.parseFileWithReport rejects 0-byte files and corrupt JSON cleanly', async () => {
+    const emptyFile = new File([], 'empty.txt', { type: 'text/plain' });
+    await expect(documentParserService.parseFileWithReport(emptyFile)).rejects.toThrow(/0 byte/i);
+
+    const corruptJsonFile = new File(['{ bad json'], 'broken.json', { type: 'application/json' });
+    await expect(documentParserService.parseFileWithReport(corruptJsonFile)).rejects.toThrow(/JSON/i);
+  });
+
+  it('examView.renderReviewMode renders review cards even without prior examView.init (Practice -> Review)', () => {
+    document.body.innerHTML = `<div id="exam-container"></div>`;
+    const freshView = new ExamView();
+    const exam = makeExam('practice_review_exam', [
+      makeQuestion({ id: 'pr1', text: 'Practice Q1', correctAnswer: [1] }),
+      makeQuestion({ id: 'pr2', text: 'Practice Q2', correctAnswer: [2] }),
+    ]);
+    const attempt: ExamAttempt = {
+      id: 'att_pr',
+      examId: exam.id,
+      examTitle: exam.title,
+      mode: 'practice',
+      startedAt: 1000,
+      submittedAt: 2000,
+      timeRemainingSeconds: 0,
+      totalDurationSeconds: 0,
+      answers: { 0: [1], 1: [0] },
+      flaggedQuestions: [],
+      eliminatedOptions: {},
+      isCompleted: true,
+      timeSpentPerQuestion: {},
+    };
+
+    freshView.renderReviewMode(attempt, 'exam-container', 'all', exam);
+    const cards = document.querySelectorAll('#exam-container .review-mode-card');
+    expect(cards).toHaveLength(2);
+    expect(document.getElementById('exam-container')?.textContent).toContain('Practice Q1');
+  });
+
+  it('LobbyView binds export-dropdown document listeners once and auto-closes on outside click / Escape', () => {
+    document.body.innerHTML = `
+      <details class="export-dropdown" open>
+        <summary>Xuất ▾</summary>
+        <div>Menu</div>
+      </details>
+      <div id="outside-area">Outside</div>
+    `;
+    const addSpy = vi.spyOn(document, 'addEventListener');
+    const lobby = new LobbyView();
+    const noop = {
+      onPasteTextSubmitted: () => {},
+      onSampleSelected: () => {},
+      onOpenExam: () => {},
+      onEditExam: () => {},
+      onOpenStudioNew: () => {},
+    };
+
+    lobby.init(noop);
+    const countAfterFirst = addSpy.mock.calls.length;
+    lobby.init(noop);
+    lobby.init(noop);
+    expect(addSpy.mock.calls.length).toBe(countAfterFirst);
+
+    const details = document.querySelector<HTMLDetailsElement>('.export-dropdown')!;
+    expect(details.open).toBe(true);
+    document.getElementById('outside-area')!.click();
+    expect(details.open).toBe(false);
+
+    details.setAttribute('open', '');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(details.open).toBe(false);
+  });
+
+  it('hardens 0-question exams, SM2 NaN recovery, and SmartReviewEditor last-question guard', async () => {
+    // 1. sliceOrSampleExam on 0-question exam
+    const emptyExam = makeExam('empty_0', []);
+    const sliced = sliceOrSampleExam(emptyExam, { selectionMode: 'random', randomCount: 10 });
+    expect(sliced.questions).toHaveLength(0);
+    expect(sliced.totalQuestions).toBe(0);
+
+    // 2. examStateMachine.startSession rejects 0-question exam
+    await expect(
+      examStateMachine.startSession(emptyExam, 'exam', {
+        onStateChange: () => {},
+        onTimerTick: () => {},
+        onAnswerChange: () => {},
+        onAutoSaved: () => {},
+        onExamSubmitted: () => {},
+      })
+    ).rejects.toThrow();
+
+    // 3. SM2Algorithm recovers cleanly from NaN / Infinity values
+    const badCard: FlashcardItem = {
+      id: 'fc_bad',
+      questionId: 'q1',
+      front: 'F',
+      back: 'B',
+      repetitions: Number.NaN,
+      interval: Number.POSITIVE_INFINITY,
+      easeFactor: Number.NaN,
+      dueDate: 0,
+      history: [],
+    };
+    const sm2 = SM2Algorithm.calculate(badCard, 4, 1_000_000);
+    expect(Number.isFinite(sm2.interval)).toBe(true);
+    expect(Number.isFinite(sm2.easeFactor)).toBe(true);
+    expect(Number.isFinite(sm2.dueDate)).toBe(true);
+    expect(sm2.repetitions).toBe(1);
+
+    // 4. SmartReviewEditor refuses deleting the last remaining question
+    document.body.innerHTML = `<div id="smart-review-modal" style="display:none;"></div>`;
+    const oneQReport = documentParserService.parseRawTextWithReport(
+      'Question 1: Only Q?\nA. Yes\nB. No\nAnswer: A',
+      'OneQ.txt',
+      'PRF192'
+    );
+    smartReviewEditor.open(oneQReport, () => {});
+    smartReviewEditor.deleteQuestion(1);
+    expect(document.querySelectorAll('.review-question-card')).toHaveLength(1);
+  });
+
+  it('css/exam-mode.css adds 84px bottom clearance on mobile so FAB does not overlap Next button', () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'css', 'exam-mode.css'), 'utf-8');
+    const mobileIdx = css.indexOf('@media (max-width: 768px)');
+    expect(mobileIdx).toBeGreaterThan(-1);
+    const mobileBlock = css.slice(mobileIdx, mobileIdx + 400);
+    expect(mobileBlock).toContain('#exam-container');
+    expect(mobileBlock).toContain('#practice-container');
+    expect(mobileBlock).toContain('padding-bottom: 84px');
   });
 });

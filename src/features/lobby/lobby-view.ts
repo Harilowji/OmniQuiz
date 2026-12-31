@@ -33,6 +33,7 @@ export interface LobbyHandlers {
 export class LobbyView {
   private handlers: LobbyHandlers | null = null;
   private isInitialized = false;
+  private dropdownListenersBound = false;
   private searchQuery = '';
   private activeCourseFilter = 'ALL';
 
@@ -50,6 +51,9 @@ export class LobbyView {
   }
 
   private bindExportDropdownAutoClose(): void {
+    if (this.dropdownListenersBound) return;
+    this.dropdownListenersBound = true;
+
     document.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null;
       const insideDropdown = target?.closest('.export-dropdown');
@@ -89,14 +93,31 @@ export class LobbyView {
     const countEl = document.getElementById('library-total-count');
     if (!grid) return;
 
-    const exams = await localDB.getAllExams();
-    // Filter out ephemeral retry exams from cluttering library unless saved
-    const libraryExams = exams.filter((e) => e.sourceType !== 'retry');
+    let exams: Exam[] = [];
+    let statsMap = new Map<string, Awaited<ReturnType<typeof analyticsService.getExamScoreStatsMap>> extends Map<string, infer V> ? V : never>();
+    let masteryMap = new Map<string, Awaited<ReturnType<typeof analyticsService.getExamMasteryStatsMap>> extends Map<string, infer V> ? V : never>();
+    let libraryExams: Exam[] = [];
 
-    const [statsMap, masteryMap] = await Promise.all([
-      analyticsService.getExamScoreStatsMap(),
-      analyticsService.getExamMasteryStatsMap(libraryExams),
-    ]);
+    try {
+      exams = await localDB.getAllExams();
+      // Filter out ephemeral retry exams from cluttering library unless saved
+      libraryExams = exams.filter((e) => e.sourceType !== 'retry');
+
+      [statsMap, masteryMap] = await Promise.all([
+        analyticsService.getExamScoreStatsMap(),
+        analyticsService.getExamMasteryStatsMap(libraryExams),
+      ]);
+    } catch (err) {
+      console.warn('[Lobby Render Library Warning]', err);
+      grid.innerHTML = `
+        <div class="library-empty-state">
+          <div class="library-empty-icon">⚠️</div>
+          <h4>Không thể đọc thư viện đề từ IndexedDB</h4>
+          <p>Hãy thử tải lại trang hoặc kiểm tra quyền lưu trữ của trình duyệt.</p>
+        </div>
+      `;
+      return;
+    }
 
     // Dynamic course pills
     if (pillsWrap) {
@@ -302,9 +323,22 @@ export class LobbyView {
         } else if (action === 'delete') {
           const ok = window.confirm(`Xóa bộ đề "${target.title}" khỏi bộ nhớ máy?`);
           if (ok) {
-            await localDB.deleteExam(target.id);
-            themeManager.showToast(`Đã xóa "${target.title}"`);
-            await this.renderLibrary();
+            try {
+              const activeBefore = await localDB.loadActiveSession();
+              await localDB.deleteExam(target.id);
+              if (
+                activeBefore &&
+                (activeBefore.exam?.id === target.id || activeBefore.exam?.sourceExamId === target.id)
+              ) {
+                const banner = document.getElementById('recovery-banner');
+                if (banner) banner.style.display = 'none';
+              }
+              themeManager.showToast(`Đã xóa "${target.title}"`);
+              await this.renderLibrary();
+            } catch (err) {
+              console.warn('[Lobby Delete Exam Warning]', err);
+              themeManager.showToast('Không thể xóa bộ đề lúc này.');
+            }
           }
         } else if (action === 'edit-tag') {
           const next = window.prompt(
@@ -312,13 +346,18 @@ export class LobbyView {
             target.courseCode || target.subject || ''
           );
           if (next && next.trim()) {
-            const cleanCode = next.trim();
-            target.courseCode = cleanCode;
-            target.subject = cleanCode;
-            target.updatedAt = new Date().toISOString();
-            await localDB.saveExam(target);
-            themeManager.showToast(`Đã cập nhật mã môn: ${cleanCode}`);
-            await this.renderLibrary();
+            try {
+              const cleanCode = next.trim();
+              target.courseCode = cleanCode;
+              target.subject = cleanCode;
+              target.updatedAt = new Date().toISOString();
+              await localDB.saveExam(target);
+              themeManager.showToast(`Đã cập nhật mã môn: ${cleanCode}`);
+              await this.renderLibrary();
+            } catch (err) {
+              console.warn('[Lobby Edit Tag Warning]', err);
+              themeManager.showToast('Không thể cập nhật mã môn lúc này.');
+            }
           }
         }
       });
@@ -332,13 +371,16 @@ export class LobbyView {
   private exportExamFile(content: string, filename: string, mimeType: string, toastMsg: string): void {
     const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
     themeManager.showToast(toastMsg);
   }
 

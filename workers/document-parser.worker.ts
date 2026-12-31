@@ -38,6 +38,10 @@ if (typeof self !== 'undefined' && typeof (self as unknown as { postMessage?: un
     const { fileBuffer, fileName, fileType, subjectHint } = event.data;
 
     try {
+      if (!fileBuffer || fileBuffer.byteLength === 0) {
+        throw new Error(`Tệp "${fileName}" rỗng (0 byte).`);
+      }
+
       let extractedText = '';
       let diagramBlobs: Record<string, string> = {};
 
@@ -51,7 +55,7 @@ if (typeof self !== 'undefined' && typeof (self as unknown as { postMessage?: un
         extractedText = await parsePdfBuffer(fileBuffer);
       } else {
         const decoder = new TextDecoder('utf-8');
-        extractedText = decoder.decode(fileBuffer);
+        extractedText = decoder.decode(fileBuffer).replace(/^\uFEFF/, '');
       }
 
       const parsed =
@@ -221,6 +225,8 @@ async function parseDocxWithDiagrams(
   const diagrams: Record<string, string> = {};
   let processedBuffer = buffer;
 
+  let text = '';
+  let jsZipFailed = false;
   try {
     const zip = await JSZip.loadAsync(buffer);
     const mediaEntries = Object.keys(zip.files).filter(
@@ -285,10 +291,10 @@ async function parseDocxWithDiagrams(
       processedBuffer = await zip.generateAsync({ type: 'arraybuffer' });
     }
   } catch (err) {
+    jsZipFailed = true;
     console.warn('[DOCX JSZip Deep Extraction Warning]:', err);
   }
 
-  let text = '';
   try {
     const mammoth = await import('mammoth');
     const result = await mammoth.convertToHtml(
@@ -300,8 +306,14 @@ async function parseDocxWithDiagrams(
     text = convertDocxHtmlToText(result.value || '');
   } catch (err) {
     console.warn('[DOCX Mammoth Parse Warning] Falling back to text stream:', err);
+    const bytes = new Uint8Array(processedBuffer);
+    const hasBinaryNull = bytes.subarray(0, 512).some((b) => b === 0);
+    const isZipMagic = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+    if (jsZipFailed && (hasBinaryNull || isZipMagic)) {
+      throw new Error('Tệp .DOCX bị hỏng hoặc không đúng định dạng Word.');
+    }
     const decoder = new TextDecoder('utf-8');
-    text = decoder.decode(processedBuffer);
+    text = decoder.decode(processedBuffer).replace(/^\uFEFF/, '');
   }
 
   return { text, diagrams };
@@ -520,8 +532,14 @@ export async function parsePdfBuffer(buffer: ArrayBuffer): Promise<string> {
     return stripPdfNoiseLines(pagesOut.join('\n'));
   } catch (err) {
     console.warn('[PDF Parse Warning] Falling back to text stream:', err);
+    const bytes = new Uint8Array(buffer);
+    const header = new TextDecoder('ascii').decode(bytes.subarray(0, 8));
+    const hasBinaryNull = bytes.subarray(0, 512).some((b) => b === 0);
+    if (header.startsWith('%PDF-') || hasBinaryNull) {
+      throw new Error('Tệp .PDF bị hỏng, không đọc được văn bản hoặc đang đặt mật khẩu.');
+    }
     const decoder = new TextDecoder('utf-8');
-    return stripPdfNoiseLines(decoder.decode(buffer));
+    return stripPdfNoiseLines(decoder.decode(buffer).replace(/^\uFEFF/, ''));
   }
 }
 
@@ -549,7 +567,7 @@ function assembleLineText(items: Array<{ str: string; x: number; y: number; widt
  * Supports both spaced ("A. 1  B. 2") and tight PDF ("A.stdio.h  B.math.h") layouts.
  */
 export function normalizeInlineOptions(text: string): string {
-  const lines = text.split('\n');
+  const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
   const normalizedLines: string[] = [];
 
   for (const line of lines) {
@@ -772,7 +790,7 @@ export function detectAndExtractCodeSnippet(
   questionText: string
 ): { cleanedText: string; codeSnippet?: { code: string; language: string } } {
   // 1. If explicit markdown fenced block already exists, extract metadata and keep fenced block in text
-  const fenced = questionText.match(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/);
+  const fenced = questionText.match(/```([a-zA-Z0-9_+-]*)[ \t]*\r?\n([\s\S]*?)```/);
   if (fenced?.[2]) {
     return {
       cleanedText: questionText,
@@ -945,7 +963,11 @@ export function parseTabularDocument(
   warnings: ParserWarning[];
   rawText: string;
 } {
-  const clean = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  const clean = rawText
+    .replace(/\uFEFF/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .trim();
   const delimiter = format === 'tsv' ? '\t' : format === 'semi' ? ';' : ',';
 
   // Merge multiline quoted cells for CSV/TSV safely
@@ -1200,11 +1222,25 @@ export function tokenizeExamDocument(
 } {
   const clean = stripPdfNoiseLines(
     rawText
+      .replace(/\uFEFF/g, '')
       .replace(/\r\n/g, '\n')
       .replace(/\r/g, '\n')
-      .replace(/[\u00A0\u1680\u180E\u2000-\u200A\u200B\u200C\u200D\u2028\u2029\u202F\u205F\u3000\uFEFF]/g, ' ')
+      .replace(/[\u00A0\u1680\u180E\u2000-\u200A\u200B\u200C\u200D\u2028\u2029\u202F\u205F\u3000]/g, ' ')
       .trim()
   );
+
+  if (!clean) {
+    const fallbackTitle = fileName.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ').trim() || 'Đề ôn tập FE';
+    return {
+      examTitle: fallbackTitle,
+      description: 'Không có nội dung câu hỏi.',
+      courseCode: subjectHint || detectFptCourseCode(fileName),
+      durationMinutes: 60,
+      questions: [],
+      warnings: [],
+      rawText: '',
+    };
+  }
 
   // Auto-detect Quizlet TSV / semicolon format when pasted as plain text
   const tabularKind = looksLikeQuizletOrTabular(clean);
@@ -1601,45 +1637,65 @@ export function normalizeQuestionTextForDedup(
   const options = typeof input === 'string' ? undefined : input.options;
 
   const stripped = rawText
+    .replace(/\uFEFF/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
     .replace(
       /^\s*(?:(?:câu\s*hỏi|câu|question|bài|q)\s*\d+\s*[:.\-\/)>]*|\[\s*\d+\s*\]\s*|\d+\s*[:.\-\/)>]+)\s*/i,
       ''
     )
     .trim();
 
-  const withCode =
-    codeSnippet && !stripped.includes(codeSnippet.trim()) ? `${stripped}\n${codeSnippet.trim()}` : stripped;
+  // Preserve fenced code blocks & separate codeSnippet with operators intact so e.g.
+  // "What is the output?" with `a + 1` vs `a - 1` or `x++` vs `x--` are NEVER conflated.
+  const fencedParts: string[] = [];
+  const stemWithoutFences = stripped.replace(/```[a-zA-Z0-9_+-]*[ \t]*\n([\s\S]*?)```/g, (_m, code: string) => {
+    fencedParts.push(code.trim());
+    return ' ';
+  });
 
-  const normalized = withCode
+  const normalizedStem = stemWithoutFences
     .toLowerCase()
     .replace(/[.,;:?!'"`~…–—\-()[\]{}]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Guard: if stem is a generic prompt without distinct code snippet (e.g., "What is the output?"),
-  // append normalized options so two distinct questions sharing the same generic stem aren't conflated.
-  const isGenericStem =
-    !codeSnippet &&
-    normalized.length < 45 &&
-    /^(?:what is the output|choose the correct|select the correct|which of the following is true|find the output|kết quả là gì|chọn đáp án đúng)/.test(
-      normalized
-    );
+  const codeParts = [...fencedParts];
+  if (codeSnippet && codeSnippet.trim()) {
+    const trimmedSnippet = codeSnippet.trim();
+    if (!codeParts.some((c) => c === trimmedSnippet)) {
+      codeParts.push(trimmedSnippet);
+    }
+  }
 
-  if (isGenericStem && Array.isArray(options) && options.length > 0) {
+  const normalizedCode = codeParts
+    .map((c) => c.toLowerCase().replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+
+  const keyParts: string[] = [normalizedStem];
+  if (normalizedCode) {
+    keyParts.push(`code:${normalizedCode}`);
+  }
+
+  if (Array.isArray(options) && options.length > 0) {
     const optSig = options
       .map((o) =>
-        o
+        String(o ?? '')
           .toLowerCase()
-          .replace(/[.,;:?!'"`~…–—\-()[\]{}]+/g, ' ')
+          .replace(/[.,;:?!'"`~…–—()[\]{}]+/g, ' ')
           .replace(/\s+/g, ' ')
           .trim()
       )
+      .filter(Boolean)
       .sort()
       .join('|');
-    return `${normalized}::${optSig}`;
+    if (optSig) {
+      keyParts.push(`opts:${optSig}`);
+    }
   }
 
-  return normalized;
+  return keyParts.filter(Boolean).join('::');
 }
 
 /**

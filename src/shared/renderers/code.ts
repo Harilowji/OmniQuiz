@@ -439,7 +439,7 @@ export class CodeRenderer {
     if (!content) return '';
 
     const fencedBlocks: string[] = [];
-    const withPlaceholders = content.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const withPlaceholders = content.replace(/```([a-zA-Z0-9_+-]*)[ \t]*\r?\n([\s\S]*?)```/g, (_, lang, code) => {
       const idx = fencedBlocks.push(this.renderCodeBlock(code, lang || 'text')) - 1;
       return `\u0000FENCED_${idx}\u0000`;
     });

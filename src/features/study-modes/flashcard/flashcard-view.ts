@@ -22,14 +22,21 @@ export class FlashcardView {
     this.container = document.getElementById(containerId);
     if (!this.container) return;
 
-    // Load or generate flashcards for this exam
-    let existing = await localDB.getDueFlashcards(Date.now() + 86400000 * 30);
-    existing = existing.filter((c) => c.id.startsWith(`fc_${exam.id}_`));
-
-    if (existing.length === 0) {
-      await localDB.importQuestionsToFlashcards(exam);
-      existing = await localDB.getDueFlashcards(Date.now() + 86400000 * 30);
-      existing = existing.filter((c) => c.id.startsWith(`fc_${exam.id}_`));
+    // Load or generate flashcards for this exam without overwriting existing long-interval SM-2 cards
+    let existing: FlashcardItem[] = [];
+    try {
+      const prefix = `fc_${exam.id}_`;
+      const allExamCards = (await localDB.flashcards.toArray()).filter((c) => c.id.startsWith(prefix));
+      if (allExamCards.length === 0) {
+        await localDB.importQuestionsToFlashcards(exam);
+        existing = (await localDB.flashcards.toArray()).filter((c) => c.id.startsWith(prefix));
+      } else {
+        const due = allExamCards.filter((c) => c.dueDate <= Date.now() + 86400000 * 30);
+        existing = due.length > 0 ? due : allExamCards;
+      }
+    } catch (err) {
+      console.warn('[Flashcard Init DB Warning]', err);
+      existing = [];
     }
 
     this.cards = existing;
@@ -62,11 +69,14 @@ export class FlashcardView {
       ? KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(currentCard.explanation))
       : '';
 
+    const safeInterval = Number.isFinite(currentCard.interval) && currentCard.interval > 0 ? currentCard.interval : 1;
+    const safeEase = Number.isFinite(currentCard.easeFactor) && currentCard.easeFactor >= 1.3 ? currentCard.easeFactor : 2.5;
+
     this.container.innerHTML = sanitizeHtml(`
       <div class="flashcard-studio-wrapper">
         <div class="fc-header-bar">
           <span class="fc-counter">Thẻ ${this.currentIndex + 1} / ${this.cards.length}</span>
-          <span class="fc-badge-interval">Khoảng cách: ${currentCard.interval} ngày (EF: ${currentCard.easeFactor})</span>
+          <span class="fc-badge-interval">Khoảng cách: ${safeInterval} ngày (EF: ${safeEase})</span>
         </div>
 
         <div class="fc-perspective-stage">
@@ -98,15 +108,15 @@ export class FlashcardView {
             </button>
             <button type="button" class="btn-sm2 btn-sm2-hard" data-rate="hard">
               <span class="sm2-title">Khó</span>
-              <span class="sm2-days">${Math.max(1, Math.round(currentCard.interval * 1.2))} ngày</span>
+              <span class="sm2-days">${Math.max(1, Math.round(safeInterval * 1.2))} ngày</span>
             </button>
             <button type="button" class="btn-sm2 btn-sm2-good" data-rate="good">
               <span class="sm2-title">Tốt</span>
-              <span class="sm2-days">${Math.max(2, Math.round(currentCard.interval * currentCard.easeFactor))} ngày</span>
+              <span class="sm2-days">${Math.max(2, Math.round(safeInterval * safeEase))} ngày</span>
             </button>
             <button type="button" class="btn-sm2 btn-sm2-easy" data-rate="easy">
               <span class="sm2-title">Dễ</span>
-              <span class="sm2-days">${Math.max(4, Math.round(currentCard.interval * currentCard.easeFactor * 1.3))} ngày</span>
+              <span class="sm2-days">${Math.max(4, Math.round(safeInterval * safeEase * 1.3))} ngày</span>
             </button>
           </div>
           <div class="fc-nav-row">
@@ -125,7 +135,31 @@ export class FlashcardView {
     if (!this.container) return;
 
     const cardEl = this.container.querySelector('#fc-active-card');
-    cardEl?.addEventListener('click', () => this.toggleFlip());
+    cardEl?.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.btn-copy-code')) return;
+      this.toggleFlip();
+    });
+
+    this.container.querySelectorAll<HTMLButtonElement>('.btn-copy-code').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const raw = btn.getAttribute('data-code') || '';
+        let code = raw;
+        try {
+          code = decodeURIComponent(raw);
+        } catch {
+          // fallback
+        }
+        void navigator.clipboard?.writeText(code).catch(() => {});
+        const label = btn.querySelector('.copy-label');
+        if (label) {
+          label.textContent = 'Đã chép';
+          setTimeout(() => {
+            label.textContent = 'Sao chép';
+          }, 1500);
+        }
+      });
+    });
 
     const btnFlip = this.container.querySelector('#fc-btn-flip');
     btnFlip?.addEventListener('click', () => this.toggleFlip());
@@ -164,7 +198,11 @@ export class FlashcardView {
     const updated = SM2Algorithm.rateCard(card, quality);
     this.cards[this.currentIndex] = updated;
 
-    await localDB.saveFlashcard(updated);
+    try {
+      await localDB.saveFlashcard(updated);
+    } catch (err) {
+      console.warn('[Flashcard Save Warning]', err);
+    }
 
     this.isFlipped = false;
     if (this.currentIndex < this.cards.length - 1) {
