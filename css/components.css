@@ -88,6 +88,7 @@
   line-height: 1.2;
   transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
   white-space: nowrap;
+  touch-action: manipulation;
 }
 
 .btn-action:hover:not(:disabled) {
@@ -380,7 +381,7 @@
 
 .library-exams-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
   gap: 14px;
 }
 
@@ -478,9 +479,72 @@
 .lib-card-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
   margin-top: auto;
+}
+
+/* COMPACT EXPORT DROPDOWN (Lobby Exam Card) */
+.export-dropdown {
+  position: relative;
+  display: inline-block;
+}
+
+.export-dropdown-trigger {
+  list-style: none;
+  user-select: none;
+}
+
+.export-dropdown-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.export-dropdown[open] .export-dropdown-trigger {
+  border-color: var(--primary-color);
+  background: var(--primary-soft);
+  color: var(--primary-color);
+}
+
+.export-dropdown-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  top: auto;
+  z-index: 400;
+  min-width: 172px;
+  padding: 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--card-border);
+  background: var(--bg-elevated);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.export-dropdown-item {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--text-color);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.export-dropdown-item:hover,
+.export-dropdown-item:focus-visible {
+  background: var(--option-hover-bg);
+  color: var(--heading-color);
 }
 
 .lib-mastery-block {
@@ -1443,12 +1507,12 @@ kbd {
   background: rgba(0, 0, 0, 0.55);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .top-navbar {
     flex-wrap: wrap;
     padding: 8px 12px;
     gap: 8px;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
   }
   .controls-group {
     gap: 6px;
@@ -1465,6 +1529,57 @@ kbd {
   .btn-label-hide-sm {
     display: none;
   }
+  /* Compact single-row active quiz chrome so total header above Câu 1 stays <= ~130px */
+  body.quiz-active .top-navbar {
+    top: 4px;
+    flex-wrap: nowrap;
+    padding: 4px 10px;
+    margin-bottom: 5px;
+    border-radius: var(--r-md);
+  }
+  body.quiz-active .brand-link {
+    font-size: 0.96rem;
+    gap: 6px;
+  }
+  body.quiz-active .brand-icon-img {
+    width: 22px;
+    height: 22px;
+  }
+  body.quiz-active #btn-open-history,
+  body.quiz-active #btn-fullscreen-toggle {
+    display: none;
+  }
+  body.quiz-active .controls-group .btn-action {
+    min-height: 30px;
+    padding: 4px 9px;
+    font-size: 0.78rem;
+  }
+  body.quiz-active .sticky-stats-bar {
+    top: 44px;
+    margin-bottom: 5px;
+    border-radius: var(--r-sm);
+  }
+  body.quiz-active .sticky-stats-bar .progress-track {
+    height: 3px;
+  }
+  body.quiz-active .sticky-stats-bar .stats-content {
+    padding: 4px 10px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+  body.quiz-active .sticky-stats-bar .stats-numbers {
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+  body.quiz-active .sticky-stats-bar .timer-badge {
+    padding: 2px 8px;
+    font-size: 0.82rem;
+  }
+  body.quiz-active .sticky-stats-bar #finish-btn {
+    min-height: 28px;
+    padding: 3px 10px;
+    font-size: 0.78rem;
+  }
   .fe-hero-card {
     padding: 22px 16px;
   }
@@ -1473,6 +1588,13 @@ kbd {
   }
   .library-exams-grid {
     grid-template-columns: 1fr;
+  }
+  .export-dropdown-menu {
+    left: 0;
+    right: auto;
+  }
+  .export-dropdown-item {
+    min-height: 44px;
   }
   .setup-mode-cards-grid {
     grid-template-columns: 1fr;

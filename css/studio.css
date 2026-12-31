@@ -176,6 +176,19 @@
   color: var(--primary-color);
 }
 
+.btn-save-missing-warn {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning-text);
+  font-weight: 700;
+}
+
+.btn-save-missing-warn:hover:not(:disabled) {
+  background: var(--warning-border);
+  border-color: var(--warning-border);
+  color: #111827;
+}
+
 .sr-quick-key-panel {
   padding: 12px 14px;
   border-radius: var(--r-sm);

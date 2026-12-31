@@ -104,6 +104,9 @@ body.quiz-active .app-layout {
 }
 
 @media (max-width: 768px) {
+  body.quiz-active {
+    padding: 6px 10px 76px;
+  }
   input, select, textarea {
     font-size: 16px;
   }

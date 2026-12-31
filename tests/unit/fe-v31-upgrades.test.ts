@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { CodeRenderer } from '../../src/shared/renderers/code';
+import { KaTeXRenderer } from '../../src/shared/renderers/katex';
 import { sanitizeHtml } from '../../src/shared/security/sanitizer';
+import { examView } from '../../src/features/study-modes/exam/exam-view';
+import { practiceView } from '../../src/features/study-modes/practice/practice-view';
 import {
   deduplicateQuestions,
   findDuplicateQuestionGroups,
@@ -500,5 +503,129 @@ describe('OmniQuiz FE v3.1.0 — Upgrade 3: Mastery %, Auto Wrong Bank, Backup &
     });
     expect(lines[0]).toContain('A. int; C. double');
     expect(lines[1]).toContain('B. Grouped rows');
+  });
+});
+
+describe('OmniQuiz FE v3.1.1 — Polish: Inline Backtick Code, Streamlined Headers & Missing-Answer Guard', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('renders inline backticks (`GROUP BY`, `printf("%d", x)`) cleanly alongside fenced code blocks', () => {
+    const input = [
+      'Which SQL clause filters rows after `GROUP BY`? Compare with `printf("%d", x);`.',
+      '```js',
+      'const msg = `template ${val}`;',
+      '```',
+    ].join('\n');
+
+    const rendered = sanitizeHtml(KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(input)));
+    const host = document.createElement('div');
+    host.innerHTML = rendered;
+
+    const inlineCodes = Array.from(host.querySelectorAll('code.inline-code')).map((el) => el.textContent);
+    expect(inlineCodes).toEqual(['GROUP BY', 'printf("%d", x);']);
+    // Fenced JS template literal inside ```js``` must NOT be mangled into .inline-code
+    expect(host.querySelector('.quiz-code-block-wrap')?.textContent).toContain('`template ${val}`');
+  });
+
+  it('neutralizes XSS payloads inside inline backticks (`<img onerror=alert(1)>`, `<script>`)', () => {
+    const input = 'Inspect `<img src=x onerror=alert(1)>` and `<script>alert(2)</script>` safely.';
+    const rendered = sanitizeHtml(KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(input)));
+    const host = document.createElement('div');
+    host.innerHTML = rendered;
+
+    expect(host.querySelectorAll('img, script, iframe')).toHaveLength(0);
+    host.querySelectorAll('*').forEach((el) => {
+      expect(el.getAttribute('onerror')).toBeNull();
+      expect(el.getAttribute('onclick')).toBeNull();
+    });
+    const inlineCodes = Array.from(host.querySelectorAll('code.inline-code')).map((el) => el.textContent);
+    expect(inlineCodes).toEqual(['<img src=x onerror=alert(1)>', '<script>alert(2)</script>']);
+  });
+
+  it('preserves KaTeX inline $x^2$ and display $$\\frac{a}{b}$$ math while protecting literal $ inside inline code', () => {
+    const input =
+      'Given $x^2 + y^2 = r^2$ and $$\\frac{a}{b}$$, check shell vars `$HOME` and `$PATH` with `GROUP BY`.';
+    const rendered = sanitizeHtml(KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(input)));
+    const host = document.createElement('div');
+    host.innerHTML = rendered;
+
+    expect(host.querySelectorAll('.katex-inline-wrapper')).toHaveLength(1);
+    expect(host.querySelectorAll('.katex-block-wrapper')).toHaveLength(1);
+    const inlineCodes = Array.from(host.querySelectorAll('code.inline-code')).map((el) => el.textContent);
+    expect(inlineCodes).toEqual(['$HOME', '$PATH', 'GROUP BY']);
+  });
+
+  it('renders streamlined EOS & Practice topbars with zero duplicate Finish, Flag, or Answered controls', () => {
+    const exam = makeExam('polish_hdr_1', [
+      makeQuestion({
+        id: 'ph1',
+        text: 'Which clause works after `GROUP BY`?',
+        options: ['WHERE', 'HAVING', 'ORDER BY', 'TOP'],
+        correctAnswer: [1],
+      }),
+    ]);
+
+    document.body.innerHTML = `<div id="exam-container"></div><div id="practice-container"></div>`;
+
+    examView.init(exam, 'exam-container', { layoutMode: 'single' });
+    const examTopbar = document.querySelector('#exam-container .eos-topbar');
+    expect(examTopbar).not.toBeNull();
+    expect(examTopbar?.querySelector('#btn-eos-topbar-finish')).toBeNull();
+    expect(examTopbar?.querySelector('#btn-eos-topbar-flag')).toBeNull();
+    expect(examTopbar?.querySelector('#eos-topbar-progress')).toBeNull();
+    expect(examTopbar?.querySelector('#btn-eos-font-dec')).not.toBeNull();
+    expect(examTopbar?.querySelector('#btn-eos-font-inc')).not.toBeNull();
+    expect(examTopbar?.querySelector('#btn-eos-toggle-layout')).not.toBeNull();
+    // Single Flag button remains cleanly on the question card itself
+    expect(document.querySelectorAll('#exam-container .flag-btn')).toHaveLength(1);
+    // Inline code rendered inside question stem
+    expect(document.querySelector('#exam-container code.inline-code')?.textContent).toBe('GROUP BY');
+
+    practiceView.init(exam, 'practice-container');
+    const practiceTopbar = document.querySelector('#practice-container .eos-topbar');
+    expect(practiceTopbar).not.toBeNull();
+    expect(practiceTopbar?.querySelector('#btn-practice-finish')).toBeNull();
+    expect(practiceTopbar?.querySelector('#btn-practice-font-dec')).not.toBeNull();
+    expect(practiceTopbar?.querySelector('#btn-practice-layout')).not.toBeNull();
+    expect(document.querySelectorAll('#practice-container .flag-btn')).toHaveLength(1);
+  });
+
+  it('shows missing-answer save label and confirmation prompt in SmartReviewEditor when answers are missing', () => {
+    const rawMissing = `
+Question 1: Which header declares printf()?
+A. stdio.h
+B. stdlib.h
+C. string.h
+D. math.h
+Answer: A
+
+Question 2: What is the size of char?
+A. 1 byte
+B. 2 bytes
+C. 4 bytes
+D. 8 bytes
+`;
+    const report = documentParserService.parseRawTextWithReport(rawMissing, 'PRF192 Missing Test', 'PRF192');
+    document.body.innerHTML = `<div id="smart-review-modal" style="display:none;"></div>`;
+
+    const onConfirm = vi.fn();
+    smartReviewEditor.open(report, onConfirm);
+
+    const saveBtn = document.getElementById('btn-confirm-smart-review') as HTMLButtonElement | null;
+    expect(saveBtn?.textContent).toContain('Lưu (còn 1 câu thiếu đáp án)');
+
+    // Reject confirm -> must NOT save
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    saveBtn?.click();
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    // Accept confirm -> saves cleanly
+    confirmSpy.mockReturnValueOnce(true);
+    saveBtn?.click();
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 });

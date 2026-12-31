@@ -409,11 +409,45 @@ export class CodeRenderer {
   }
 
   /**
-   * Scan markdown-style ```lang ... ``` blocks in question texts
+   * Convert inline markdown backticks (`code`) to XSS-safe <code class="inline-code">...</code>
+   * using a single-pass left-to-right matcher so:
+   * - KaTeX $$...$$ and $...$ appearing before backticks are left untouched
+   * - Literal '$' inside `code` (e.g. `$HOME` and `$PATH`) is escaped to &#36; and never misread as math
+   */
+  static renderInlineCode(content: string): string {
+    if (!content || !content.includes('`')) return content;
+
+    // Match in left-to-right order:
+    // 1) Display math $$...$$ (preserve as-is)
+    // 2) Inline code `...` (single backtick pair, single-line, non-empty)
+    // 3) Inline math $...$ (preserve as-is)
+    const pattern = /\$\$[\s\S]+?\$\$|(?<!`)`([^`\n]+?)`(?!`)|(?<!\$)\$(?!\$)([^\n$]+?)\$(?!\$)/g;
+    return content.replace(pattern, (fullMatch: string, inlineCodeInner?: string) => {
+      if (inlineCodeInner !== undefined) {
+        const escaped = this.escapeHtml(inlineCodeInner).replace(/\$/g, '&#36;');
+        return `<code class="inline-code">${escaped}</code>`;
+      }
+      return fullMatch;
+    });
+  }
+
+  /**
+   * Scan markdown-style ```lang ... ``` blocks AND inline `code` backticks in question/option/explanation texts.
+   * Fenced blocks are extracted first so backticks inside fenced JS/TS/SQL snippets are never touched.
    */
   static parseMarkdownCodeBlocks(content: string): string {
-    return content.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-      return this.renderCodeBlock(code, lang || 'text');
+    if (!content) return '';
+
+    const fencedBlocks: string[] = [];
+    const withPlaceholders = content.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = fencedBlocks.push(this.renderCodeBlock(code, lang || 'text')) - 1;
+      return `\u0000FENCED_${idx}\u0000`;
+    });
+
+    const withInline = this.renderInlineCode(withPlaceholders);
+
+    return withInline.replace(/\u0000FENCED_(\d+)\u0000/g, (_m, idxStr: string) => {
+      return fencedBlocks[Number(idxStr)] ?? '';
     });
   }
 }

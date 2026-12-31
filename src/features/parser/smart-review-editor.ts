@@ -34,7 +34,7 @@ export class SmartReviewEditor {
   }
 
   public open(report: ParseExamReportResult, onConfirm: (updatedExam: Exam) => void): void {
-    if (!this.modalEl) this.init();
+    if (!this.modalEl || !this.modalEl.isConnected) this.init();
 
     this.currentExam = structuredClone(report.exam);
     this.warnings = [...report.warnings];
@@ -254,8 +254,12 @@ export class SmartReviewEditor {
           </div>
           <div class="footer-actions">
             <button type="button" class="btn-action" id="btn-cancel-smart-review">Hủy</button>
-            <button type="button" class="btn-action btn-primary btn-save-exam" id="btn-confirm-smart-review">
-              💾 Lưu vào thư viện & Bắt đầu (${total} câu)
+            <button type="button" class="btn-action ${missingCount > 0 ? 'btn-save-missing-warn' : 'btn-primary'} btn-save-exam" id="btn-confirm-smart-review">
+              ${
+                missingCount > 0
+                  ? `💾 Lưu (còn ${missingCount} câu thiếu đáp án)`
+                  : `💾 Lưu vào thư viện & Bắt đầu (${total} câu)`
+              }
             </button>
           </div>
         </div>
@@ -425,6 +429,15 @@ export class SmartReviewEditor {
     this.modalEl.querySelector('#btn-confirm-smart-review')?.addEventListener('click', () => {
       this.updateValidationWarnings();
       if (this.currentExam) {
+        const missingAnsCount = this.currentExam.questions.filter((q) =>
+          q.type === 'short_answer' ? !q.shortAnswerKey?.trim() : !q.correctAnswer || q.correctAnswer.length === 0
+        ).length;
+        if (missingAnsCount > 0) {
+          const proceed = window.confirm(
+            `Bộ đề vẫn còn ${missingAnsCount}/${this.currentExam.questions.length} câu chưa có đáp án đúng.\nBạn vẫn muốn lưu vào thư viện?`
+          );
+          if (!proceed) return;
+        }
         this.currentExam.title = this.currentExam.title.trim() || 'Đề ôn tập FE';
         const code =
           this.currentExam.courseCode?.trim() ||

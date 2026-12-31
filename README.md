@@ -3,9 +3,9 @@
 > **Công cụ web local-first siêu gọn, nhanh, chính xác cho sinh viên ĐH FPT** — tải lên file đề trắc nghiệm có sẵn đáp án (`.docx`, `.pdf`, `.txt`, `.csv`, `.tsv`, Quizlet) để tự động chuẩn hóa thành bài luyện tập cày source và thi thử chuẩn phong cách **FE / EOS Client**.
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Vercel-0ea5e9?style=flat-square&logo=vercel)](https://omni-quiz-fawn.vercel.app)
-[![Version](https://img.shields.io/badge/Release-v3.1.0-0ea5e9?style=flat-square)](package.json)
+[![Version](https://img.shields.io/badge/Release-v3.1.1-0ea5e9?style=flat-square)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178c6?style=flat-square&logo=typescript&logoColor=white)](tsconfig.json)
-[![Vitest](https://img.shields.io/badge/Vitest-66%2F66%20Passing-22c55e?style=flat-square&logo=vitest&logoColor=white)](tests/unit/fe-v31-upgrades.test.ts)
+[![Vitest](https://img.shields.io/badge/Vitest-71%2F71%20Passing-22c55e?style=flat-square&logo=vitest&logoColor=white)](tests/unit/fe-v31-upgrades.test.ts)
 [![PWA](https://img.shields.io/badge/PWA-Offline%20Ready-6366f1?style=flat-square)](vite.config.mts)
 [![Dexie](https://img.shields.io/badge/Storage-Dexie%20IndexedDB-f59e0b?style=flat-square)](src/shared/db/dexie-db.ts)
 [![License: MIT](https://img.shields.io/badge/License-MIT-94a3b8?style=flat-square)](LICENSE)
@@ -17,12 +17,12 @@
 | Sảnh chính & Thư viện theo mã môn FPT | Trình rà soát đề, Lọc trùng & Thiếu đáp án |
 | --- | --- |
 | ![Sảnh chính OmniQuiz FE](docs/screenshots/fe-lobby-dark.png) | ![Smart Review Editor](docs/screenshots/fe-smart-review.png) |
-| Kéo-thả **1 hoặc nhiều file cùng môn**, thanh **Mastery % (`Đã thuộc X/N`)**, nút **`Ôn N câu sai`**, sao lưu `.json` và xuất `.TXT` / Quizlet `.TSV`. | Đối chiếu 2 cột văn bản gốc, lọc `Thiếu đáp án` / `Trùng lặp` / `Chọn nhiều` / `Có code`, xóa toàn bộ câu trùng 1 chạm và Nhập nhanh đáp án `A–F`. |
+| Kéo-thả **1 hoặc nhiều file cùng môn**, thanh **Mastery % (`Đã thuộc X/N`)**, nút **`Ôn N câu sai`**, menu **`Xuất ▾`** gọn 1 hàng (`.TXT` / Quizlet `.TSV` / `.JSON`) và sao lưu thư viện. | Đối chiếu 2 cột văn bản gốc, lọc `Thiếu đáp án` / `Trùng lặp` / `Chọn nhiều` / `Có code`, xóa toàn bộ câu trùng 1 chạm, cảnh báo khi lưu còn thiếu đáp án và Nhập nhanh `A–F`. |
 
 | Phòng thi EOS Mode (1 câu/màn hình & Tô màu Code) | Chế độ Practice cày source (Check tức thì) |
 | --- | --- |
 | ![EOS Exam Mode](docs/screenshots/fe-eos-exam.png) | ![Practice Drill Mode](docs/screenshots/fe-practice-drill.png) |
-| Thanh EOS gọn (`A-/A+`, đồng hồ wall-clock, cờ), **tô màu cú pháp code chuẩn IDE** (`C/C++`, `Java`, `SQL`, `Python`, `JS/TS`) không cài thêm thư viện, Question Map 4 trạng thái. | Chọn đáp án báo đúng/sai ngay, xem giải thích tức thì, gạch loại trừ phương án, nhấn `Enter`/`Space` sang câu. |
+| Thanh EOS gọn 1 hàng (`A-/A+`, `1 câu / Tất cả`), **tô màu cú pháp code chuẩn IDE** (`C/C++`, `Java`, `SQL`, `Python`, `JS/TS`) không cài thêm thư viện, Question Map 4 trạng thái. | Chọn đáp án báo đúng/sai ngay, hỗ trợ **inline code `` `...` ``** sắc nét, xem giải thích tức thì, gạch loại trừ phương án, nhấn `Enter`/`Space` sang câu. |
 
 | Bảng điểm thang 10 PASS/FAIL & Làm lại câu sai | Giao diện Mobile Responsive (390px) |
 | --- | --- |

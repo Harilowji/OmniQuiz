@@ -10,6 +10,7 @@
 import type { Exam, Question } from '../../../shared/types';
 import { examStateMachine } from '../../exam-engine/exam-state-machine';
 import { questionNavigator } from '../../exam-engine/question-navigator';
+import { themeManager } from '../../theme/theme-manager';
 import { isQuestionCorrect } from '../../analytics/analytics-service';
 import { KaTeXRenderer } from '../../../shared/renderers/katex';
 import { CodeRenderer } from '../../../shared/renderers/code';
@@ -195,7 +196,7 @@ export class PracticeView {
             <span>${isFlagged ? '🚩 Đã cắm cờ' : '⚑ Cắm cờ'}</span>
           </button>
         </div>
-        ${q.passage ? `<div class="passage-box">${KaTeXRenderer.renderTextWithMath(q.passage)}</div>` : ''}
+        ${q.passage ? `<div class="passage-box">${KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(q.passage))}</div>` : ''}
         <div class="q-text">${this.renderQuestionStem(q)}</div>
         <div class="options-container">${optionsHtml}</div>
         ${feedbackBanner}
@@ -216,16 +217,20 @@ export class PracticeView {
     if (!this.container || !this.exam) return;
 
     const topbar = `
-      <div class="eos-topbar practice-topbar">
+      <div class="eos-topbar practice-topbar" role="region" aria-label="Thanh điều khiển luyện tập">
         <div class="eos-topbar-left">
           <span class="eos-mode-badge badge-practice">PRACTICE DRILL</span>
-          <span class="eos-exam-title">${escapeHtml(this.exam.title)}</span>
+          <span class="eos-exam-title" title="${escapeHtml(this.exam.title)}">${escapeHtml(this.exam.title)}</span>
         </div>
         <div class="eos-topbar-controls">
-          <button type="button" class="btn-eos-tool" id="btn-practice-layout">
-            ${this.layoutMode === 'single' ? '☰ Xem tất cả' : '▣ Từng câu'}
+          <div class="eos-font-group" role="group" aria-label="Điều chỉnh cỡ chữ">
+            <button type="button" class="btn-eos-tool" id="btn-practice-font-dec" title="Giảm cỡ chữ" aria-label="Giảm cỡ chữ">A-</button>
+            <span class="eos-font-scale-val">${themeManager.getFontScale()}%</span>
+            <button type="button" class="btn-eos-tool" id="btn-practice-font-inc" title="Tăng cỡ chữ" aria-label="Tăng cỡ chữ">A+</button>
+          </div>
+          <button type="button" class="btn-eos-tool" id="btn-practice-layout" title="Chuyển chế độ 1 câu / Tất cả">
+            ${this.layoutMode === 'single' ? '☰ Tất cả' : '▣ 1 câu'}
           </button>
-          <button type="button" class="btn-eos-finish" id="btn-practice-finish">Tổng kết</button>
         </div>
       </div>
     `;
@@ -248,15 +253,31 @@ export class PracticeView {
     this.unbindTouchSwipe?.();
     this.unbindTouchSwipe = questionNavigator.bindTouchSwipe(this.container);
 
+    this.container.querySelector('#btn-practice-font-dec')?.addEventListener('click', () => {
+      themeManager.adjustFontScale(-1);
+    });
+    this.container.querySelector('#btn-practice-font-inc')?.addEventListener('click', () => {
+      themeManager.adjustFontScale(1);
+    });
+
     this.container.querySelector('#btn-practice-layout')?.addEventListener('click', () => {
       this.layoutMode = this.layoutMode === 'single' ? 'list' : 'single';
       this.render();
     });
 
-    this.container.querySelector('#btn-practice-finish')?.addEventListener('click', () => {
-      const finishBtn = document.getElementById('finish-btn') as HTMLButtonElement | null;
-      if (finishBtn) finishBtn.click();
-      else void examStateMachine.submit();
+    this.container.querySelectorAll<HTMLButtonElement>('.btn-copy-code').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const code = decodeURIComponent(btn.getAttribute('data-code') || '');
+        void navigator.clipboard?.writeText(code);
+        const label = btn.querySelector('.copy-label');
+        if (label) {
+          label.textContent = 'Đã chép';
+          setTimeout(() => {
+            label.textContent = 'Sao chép';
+          }, 1500);
+        }
+      });
     });
 
     this.container.querySelector('#btn-practice-prev')?.addEventListener('click', () => {

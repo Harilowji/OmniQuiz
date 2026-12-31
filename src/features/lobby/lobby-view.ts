@@ -46,6 +46,27 @@ export class LobbyView {
     this.bindQuickActions();
     this.bindPasteModal();
     this.bindLibraryFilters();
+    this.bindExportDropdownAutoClose();
+  }
+
+  private bindExportDropdownAutoClose(): void {
+    document.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null;
+      const insideDropdown = target?.closest('.export-dropdown');
+      document.querySelectorAll<HTMLDetailsElement>('.export-dropdown[open]').forEach((el) => {
+        if (el !== insideDropdown) {
+          el.removeAttribute('open');
+        }
+      });
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.querySelectorAll<HTMLDetailsElement>('.export-dropdown[open]').forEach((el) => {
+          el.removeAttribute('open');
+        });
+      }
+    });
   }
 
   public show(): void {
@@ -212,16 +233,15 @@ export class LobbyView {
               <button type="button" class="btn-action btn-sm" data-action="edit" data-id="${escapeHtml(exam.id)}" title="Sửa câu hỏi & đáp án">
                 ✏️ Sửa
               </button>
-              <button type="button" class="btn-action btn-sm" data-action="export-txt" data-id="${escapeHtml(exam.id)}" title="Xuất file .TXT chuẩn OmniQuiz để chia sẻ">
-                ⬇ .TXT
-              </button>
-              <button type="button" class="btn-action btn-sm" data-action="export-tsv" data-id="${escapeHtml(exam.id)}" title="Xuất file Quizlet TSV (Tab-separated)">
-                ⬇ Quizlet TSV
-              </button>
-              <button type="button" class="btn-action btn-sm" data-action="export" data-id="${escapeHtml(exam.id)}" title="Xuất file JSON backup đề này">
-                ⬇ JSON
-              </button>
-              <button type="button" class="btn-action btn-sm btn-ghost-danger" data-action="delete" data-id="${escapeHtml(exam.id)}" title="Xóa bộ đề khỏi máy">
+              <details class="export-dropdown">
+                <summary class="btn-action btn-sm export-dropdown-trigger" aria-label="Xuất bộ đề">Xuất ▾</summary>
+                <div class="export-dropdown-menu" role="menu">
+                  <button type="button" class="export-dropdown-item" role="menuitem" data-action="export-txt" data-id="${escapeHtml(exam.id)}">📄 Xuất .TXT</button>
+                  <button type="button" class="export-dropdown-item" role="menuitem" data-action="export-tsv" data-id="${escapeHtml(exam.id)}">🗂️ Quizlet .TSV</button>
+                  <button type="button" class="export-dropdown-item" role="menuitem" data-action="export" data-id="${escapeHtml(exam.id)}">💾 Backup .JSON</button>
+                </div>
+              </details>
+              <button type="button" class="btn-action btn-sm btn-ghost-danger" data-action="delete" data-id="${escapeHtml(exam.id)}" title="Xóa bộ đề khỏi máy" aria-label="Xóa bộ đề">
                 🗑
               </button>
             </div>
@@ -231,8 +251,18 @@ export class LobbyView {
       .join('');
 
     // Bind card actions
+    grid.querySelectorAll<HTMLDetailsElement>('.export-dropdown').forEach((detailsEl) => {
+      detailsEl.addEventListener('toggle', () => {
+        if (!detailsEl.open) return;
+        grid.querySelectorAll<HTMLDetailsElement>('.export-dropdown[open]').forEach((other) => {
+          if (other !== detailsEl) other.removeAttribute('open');
+        });
+      });
+    });
+
     grid.querySelectorAll<HTMLButtonElement>('[data-action]').forEach((btn) => {
       btn.addEventListener('click', async () => {
+        btn.closest<HTMLDetailsElement>('.export-dropdown')?.removeAttribute('open');
         const action = btn.getAttribute('data-action');
         const id = btn.getAttribute('data-id');
         if (!id) return;

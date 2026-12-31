@@ -143,12 +143,6 @@ export class ExamView {
 
   private renderEosTopbar(): string {
     if (!this.exam) return '';
-    const attempt = examStateMachine.getAttempt();
-    const answers = attempt?.answers || {};
-    const totalCount = this.exam.questions.length;
-    const answeredCount = Object.values(answers).filter((arr) => Array.isArray(arr) && arr.length > 0).length;
-    const flagged = attempt?.flaggedQuestions || [];
-    const currentFlagged = flagged.includes(this.activeQuestionIndex);
 
     return `
       <div class="eos-topbar" role="region" aria-label="Thanh điều khiển phòng thi EOS">
@@ -158,22 +152,13 @@ export class ExamView {
         </div>
         <div class="eos-topbar-controls">
           <div class="eos-font-group" role="group" aria-label="Điều chỉnh cỡ chữ">
-            <button type="button" class="btn-eos-tool" id="btn-eos-font-dec" title="Giảm cỡ chữ">A-</button>
+            <button type="button" class="btn-eos-tool" id="btn-eos-font-dec" title="Giảm cỡ chữ" aria-label="Giảm cỡ chữ">A-</button>
             <span class="eos-font-scale-val">${themeManager.getFontScale()}%</span>
-            <button type="button" class="btn-eos-tool" id="btn-eos-font-inc" title="Tăng cỡ chữ">A+</button>
+            <button type="button" class="btn-eos-tool" id="btn-eos-font-inc" title="Tăng cỡ chữ" aria-label="Tăng cỡ chữ">A+</button>
           </div>
-          <button type="button" class="btn-eos-tool" id="btn-eos-toggle-layout" title="Chuyển chế độ 1 câu / Danh sách">
-            ${this.layoutMode === 'single' ? '☰ Danh sách' : '▣ 1 câu/màn hình'}
+          <button type="button" class="btn-eos-tool" id="btn-eos-toggle-layout" title="Chuyển chế độ 1 câu / Tất cả">
+            ${this.layoutMode === 'single' ? '☰ Tất cả' : '▣ 1 câu'}
           </button>
-          <span class="eos-progress-pill" id="eos-topbar-progress">Đã làm ${answeredCount}/${totalCount}</span>
-          ${
-            this.layoutMode === 'single'
-              ? `<button type="button" class="btn-eos-tool btn-eos-flag ${currentFlagged ? 'active' : ''}" id="btn-eos-topbar-flag" data-q="${this.activeQuestionIndex}">
-                  ${currentFlagged ? '🚩 Đã cắm cờ' : '⚑ Cắm cờ'}
-                </button>`
-              : ''
-          }
-          <button type="button" class="btn-eos-finish" id="btn-eos-topbar-finish">Finish</button>
         </div>
       </div>
     `;
@@ -234,7 +219,7 @@ export class ExamView {
       ? `
         <div class="sat-passage-pane">
           <div class="passage-header">Tài liệu / Đoạn văn tham khảo</div>
-          <div class="passage-content">${KaTeXRenderer.renderTextWithMath(q.passage)}</div>
+          <div class="passage-content">${KaTeXRenderer.renderTextWithMath(CodeRenderer.parseMarkdownCodeBlocks(q.passage))}</div>
         </div>
       `
       : '';
@@ -436,19 +421,6 @@ export class ExamView {
       this.setLayoutMode(this.layoutMode === 'single' ? 'list' : 'single');
     });
 
-    this.container.querySelector('#btn-eos-topbar-finish')?.addEventListener('click', () => {
-      const finishBtn =
-        (document.getElementById('finish-btn') as HTMLButtonElement | null) ||
-        (document.getElementById('txt-btn-submit-aside') as HTMLButtonElement | null);
-      if (finishBtn) finishBtn.click();
-      else void examStateMachine.submit();
-    });
-
-    this.container.querySelector('#btn-eos-topbar-flag')?.addEventListener('click', () => {
-      examStateMachine.toggleFlag(this.activeQuestionIndex);
-      this.render();
-    });
-
     this.container.querySelector('#btn-eos-prev')?.addEventListener('click', () => {
       questionNavigator.prevQuestion();
     });
@@ -535,14 +507,6 @@ export class ExamView {
         const span = flagBtn.querySelector('span');
         if (span) span.textContent = isFlagged ? '🚩 Đã cắm cờ' : '⚑ Cắm cờ';
       }
-    }
-
-    const progressEl = document.getElementById('eos-topbar-progress');
-    if (progressEl && this.exam && attempt) {
-      const answeredCount = Object.values(attempt.answers).filter(
-        (arr) => Array.isArray(arr) && arr.length > 0
-      ).length;
-      progressEl.textContent = `Đã làm ${answeredCount}/${this.exam.questions.length}`;
     }
   }
 

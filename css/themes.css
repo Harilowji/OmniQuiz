@@ -56,6 +56,9 @@ body.theme-dark {
   --tok-comment: #94a3b8;
   --tok-preprocessor: #f472b6;
   --tok-sql-clause: #60a5fa;
+  --inline-code-bg: #1e2d47;
+  --inline-code-border: #334a70;
+  --inline-code-text: #7dd3fc;
   --focus-ring: 0 0 0 3px rgba(56, 189, 248, 0.38);
 }
 
@@ -97,6 +100,9 @@ body.theme-light {
   --tok-comment: #475569;
   --tok-preprocessor: #be185d;
   --tok-sql-clause: #1d4ed8;
+  --inline-code-bg: #edf2f7;
+  --inline-code-border: #cbd5e1;
+  --inline-code-text: #0f4c81;
   --focus-ring: 0 0 0 3px rgba(3, 105, 161, 0.3);
 }
 
@@ -138,6 +144,9 @@ body.theme-sepia {
   --tok-comment: #b5a898;
   --tok-preprocessor: #f9a8d4;
   --tok-sql-clause: #93c5fd;
+  --inline-code-bg: #ede3d0;
+  --inline-code-border: #cbbca3;
+  --inline-code-text: #6b2d0c;
   --focus-ring: 0 0 0 3px rgba(154, 74, 24, 0.32);
 }
 

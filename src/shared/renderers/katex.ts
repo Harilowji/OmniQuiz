@@ -25,13 +25,25 @@ export class KaTeXRenderer {
   }
 
   /**
-   * Parse text containing $...$ or $$...$$ and replace with KaTeX HTML
+   * Parse text containing $...$ or $$...$$ and replace with KaTeX HTML.
+   * Protects rendered code blocks & inline code tags so literal '$' inside code is never treated as math.
    */
   static renderTextWithMath(rawText: string): string {
     if (!rawText) return '';
 
+    const codeProtections: string[] = [];
+    let processed = rawText
+      .replace(/<div class="quiz-code-block-wrap"[\s\S]*?<\/pre><\/div>/g, (m) => {
+        const idx = codeProtections.push(m) - 1;
+        return `\u0000KCODE_${idx}\u0000`;
+      })
+      .replace(/<code class="inline-code">[\s\S]*?<\/code>/g, (m) => {
+        const idx = codeProtections.push(m) - 1;
+        return `\u0000KCODE_${idx}\u0000`;
+      });
+
     // First replace block math $$...$$
-    let processed = rawText.replace(/\$\$([\s\S]+?)\$\$/g, (_, math) => {
+    processed = processed.replace(/\$\$([\s\S]+?)\$\$/g, (_, math) => {
       return `<div class="katex-block-wrapper">${this.renderFormula(math, true)}</div>`;
     });
 
@@ -40,7 +52,9 @@ export class KaTeXRenderer {
       return `<span class="katex-inline-wrapper">${this.renderFormula(math, false)}</span>`;
     });
 
-    return processed;
+    return processed.replace(/\u0000KCODE_(\d+)\u0000/g, (_m, idxStr: string) => {
+      return codeProtections[Number(idxStr)] ?? '';
+    });
   }
 
   private static escapeHtml(str: string): string {
